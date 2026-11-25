@@ -1,0 +1,33 @@
+{
+  "name": "codex-usage",
+  "version": "0.1.0",
+  "description": "Windows Codex 全局用量汇总",
+  "scripts": {
+    "build": "tsc && vite build && node scripts/marketplace.mjs",
+    "test": "node --test tests/global.test.mjs",
+    "plugin:install": "powershell -ExecutionPolicy Bypass -File scripts/install.ps1"
+  },
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openai/mcp-extensions": "^0.2.1",
+    "protobufjs": "^8.8.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.10",
+    "@types/react": "^19.3.1",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=24.12"
+  }
+}
