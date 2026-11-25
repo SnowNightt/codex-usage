@@ -25,8 +25,7 @@ test(
     const active = join(sessions, `rollout-2026-11-25T10-00-00-${a}.jsonl`)
     const archived = join(archive, `rollout-2026-11-17T10-00-00-${b}.jsonl`)
     const now = Date.now() - 2000
-    const old = new Date(now)
-    old.setDate(old.getDate() - 8)
+    const old = Date.parse('2026-11-17T10:00:00+08:00')
     function record(type, payload, at = now) {
       return JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
     }
@@ -51,13 +50,15 @@ test(
       sol,
       sol,
       record('event_msg', { type: 'token_count', info: { total_token_usage: { total_tokens: 1100 } } }),
+      record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: null } }),
       record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
       response(a, 'turn-2', 'resp-2', 1_003_000, 1000, 200),
     ].join(''))
     writeFileSync(archived, [
-      record('session_meta', { id: b, cwd: join(dir, '书库') }, old.getTime()),
-      record('turn_context', { turn_id: 'old-turn', model: 'gpt-6.2-sol' }, old.getTime()),
-      response(b, 'old-turn', 'resp-1', 4400, 0, 50, old.getTime()),
+      record('session_meta', { id: b, cwd: join(dir, '书库') }, old),
+      record('event_msg', { type: 'thread_settings_applied', thread_id: b, thread_settings: { service_tier: 'default' } }, old),
+      record('turn_context', { turn_id: 'old-turn', model: 'gpt-6.2-sol' }, old),
+      response(b, 'old-turn', 'resp-1', 4400, 0, 50, old),
     ].join(''))
     writeFileSync(join(home, 'session_index.jsonl'), [
       { id: a, thread_name: '修复封面加载' },
@@ -111,6 +112,7 @@ test(
     await page.goto('http://usage.test/')
     const ui = page.frameLocator('iframe')
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
+    await ui.getByText('1 笔请求待估算', { exact: true }).waitFor()
     await ui.getByRole('button', { name: '展开 阅读器' }).click()
     await ui.getByRole('button', { name: '展开 修复封面加载' }).click()
     await ui.getByRole('row', { name: /gpt-6.2-sol.*1\.1K.*20\.0%/ }).waitFor()
@@ -120,17 +122,14 @@ test(
       .click()
     const detail = ui.locator('aside')
     await detail.getByText('0.8K', { exact: true }).waitFor()
-    const priced = now >= Date.parse('2026-11-25T00:00:00+08:00')
-    await detail
-      .getByText(priced ? '$0.00262' : '待估算', { exact: true })
-      .first()
-      .waitFor()
+    await detail.getByText('$0.00262', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-details.png' })
     await ui.getByRole('combobox').selectOption('0')
     await ui.getByText('1.009M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 书库' }).click()
     await ui.getByRole('button', { name: '更新目录', exact: true }).click()
-    await detail.getByText('1 笔请求待估算').waitFor()
+    await detail.getByText('$0.0093', { exact: true }).waitFor({ timeout: 5000 })
+    await page.screenshot({ path: 'test-results/usage-jsonl-history.png' })
     appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, Date.now()))
     await ui.getByText('1.012M', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })

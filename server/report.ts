@@ -78,8 +78,7 @@ function quote(r: RequestUsage) {
   const expired =
     r.model === 'gpt-5.6-sol' &&
     r.time >= Date.parse('2026-12-01T00:00:00-08:00')
-  const canPrice =
-    rates && r.time >= Date.parse(prices.from) && !expired && r.input !== null
+  const canPrice = rates && !expired && r.input !== null
   const writes = r.writes
   const tokens = [
     r.input !== null && r.cached !== null && writes !== null

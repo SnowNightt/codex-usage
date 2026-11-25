@@ -51,5 +51,5 @@ API 等值用于比较同样用量走 API 大约需要多少美元。Codex 实�
 | 桌面面板 | React、Vite、MCP Apps SDK、`@openai/mcp-extensions` | 将前端打包为 MCP App 的 HTML 资源，复用组件实现全局 `global` 入口和会话 `thread` 入口。 |
 | 本地查询服务 | TypeScript、MCP TypeScript SDK、stdio | 向全局面板提供按时间、项目、会话和模型查询的只读工具。 |
 | 用量来源 | Codex 本地 JSONL | 读取逐请求用量与轮次配置，面板打开时增量刷新。 |
-| API 等值估算 | 带生效日期的本地 JSON 价目表、整数定点计算 | 按请求适用的模型与档位计价，汇总后按界面精度舍入。 |
+| API 等值估算 | 本地 JSON 价目表、整数定点计算 | 按请求适用的模型与档位计价，汇总后按界面精度舍入。 |
 | 验证 | `node:test`、会话文件样本、Edge | 验证活动及归档会话汇总、日期筛选、缓存命中率、费用拆分与自动刷新。 |

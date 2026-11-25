@@ -1,5 +1,4 @@
 {
-  "from": "2026-11-25T00:00:00+08:00",
   "source": "https://developers.openai.com/api/docs/pricing",
   "threshold": 272000,
   "columns": ["input", "output", "cached", "write30m", "write12h"],
