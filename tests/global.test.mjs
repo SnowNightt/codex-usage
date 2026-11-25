@@ -1,33 +1,69 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from '@playwright/test'
-import { logsMessage } from '../server/protocol.ts'
 
 test(
-  '从本机遥测到全局页面的筛选、展开与费用核对',
+  '从本地 JSONL 查看会话汇总、缓存命中率和费用并自动刷新',
   { timeout: 120000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-usage-check-'))
     const home = join(dir, 'codex')
-    mkdirSync(home)
-    const socket = createServer()
-    socket.listen(0, '127.0.0.1')
-    await once(socket, 'listening')
-    const port = socket.address().port
-    await new Promise((done) => socket.close(done))
+    const sessions = join(home, 'sessions', '2026', '11', '25')
+    const archive = join(home, 'archived_sessions')
+    for (const folder of [sessions, archive]) mkdirSync(folder, { recursive: true })
     const env = {
       ...process.env,
       CODEX_HOME: home,
-      CODEX_USAGE_DIR: dir,
-      CODEX_USAGE_PORT: String(port),
     }
+    const a = '019ad438-aa00-7000-8000-000000000001'
+    const b = '019ad438-aa00-7000-8000-000000000002'
+    const active = join(sessions, `rollout-2026-11-25T10-00-00-${a}.jsonl`)
+    const archived = join(archive, `rollout-2026-11-17T10-00-00-${b}.jsonl`)
+    const now = Date.now() - 2000
+    const old = new Date(now)
+    old.setDate(old.getDate() - 8)
+    function record(type, payload, at = now) {
+      return JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
+    }
+    function response(thread, turn, id, input, cached, output, at = now) {
+      return record('token_usage_record', {
+        thread_id: thread,
+        turn_id: turn,
+        response_id: id,
+        usage: {
+          input_tokens: input,
+          cached_input_tokens: cached,
+          output_tokens: output,
+          cache_write_input_tokens: 0,
+        },
+      }, at)
+    }
+    const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100)
+    writeFileSync(active, [
+      record('session_meta', { id: a, cwd: join(dir, '阅读器') }),
+      record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }),
+      record('turn_context', { turn_id: 'turn-1', model: 'gpt-6.2-sol' }),
+      sol,
+      sol,
+      record('event_msg', { type: 'token_count', info: { total_token_usage: { total_tokens: 1100 } } }),
+      record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
+      response(a, 'turn-2', 'resp-2', 1_003_000, 1000, 200),
+    ].join(''))
+    writeFileSync(archived, [
+      record('session_meta', { id: b, cwd: join(dir, '书库') }, old.getTime()),
+      record('turn_context', { turn_id: 'old-turn', model: 'gpt-6.2-sol' }, old.getTime()),
+      response(b, 'old-turn', 'resp-1', 4400, 0, 50, old.getTime()),
+    ].join(''))
+    writeFileSync(join(home, 'session_index.jsonl'), [
+      { id: a, thread_name: '修复封面加载' },
+      { id: b, thread_name: '更新目录' },
+    ].map((entry) => JSON.stringify(entry) + '\n').join(''))
+
     const client = new Client({ name: 'acceptance', version: '1' })
     await client.connect(
       new StdioClientTransport({
@@ -36,66 +72,12 @@ test(
         env,
       }),
     )
+    t.after(() => client.close())
 
     async function tool(name, args) {
       const result = await client.callTool({ name, arguments: args })
       assert.ok(!result.isError, JSON.stringify(result.content))
       return result
-    }
-    await tool('usage_collection', { enabled: true })
-    t.after(async () => {
-      try {
-        await tool('usage_collection', { enabled: false })
-      } finally {
-        await client.close()
-      }
-    })
-    // The receiver and UI use the normal plugin entry points. Only project metadata and upstream traffic are fixtures.
-    const { DatabaseSync } = await import('node:sqlite')
-    const fixture = new DatabaseSync(join(dir, 'usage.sqlite'))
-    const save = fixture.prepare('INSERT INTO threads VALUES(?,?,?,?)')
-    save.run('a', '修复封面加载', 'a-project', '阅读器')
-    save.run('b', '更新目录', 'b-project', '书库')
-    fixture.close()
-    const now = Date.now() - 2000
-    function log(thread, model, input, cached, output, at, tier = 'default') {
-      const attrs = {
-        'event.name': 'codex.sse_event',
-        'event.kind': 'response.completed',
-        'conversation.id': thread,
-        model,
-        input_token_count: input,
-        cached_token_count: cached,
-        cache_write_token_count: 0,
-        output_token_count: output,
-        service_tier: tier,
-      }
-      return {
-        observedTimeUnixNano: String(BigInt(at) * 1000000n),
-        attributes: Object.entries(attrs).map(([key, val]) => ({
-          key,
-          value: { stringValue: String(val) },
-        })),
-      }
-    }
-    const older = new Date(now)
-    older.setDate(older.getDate() - 8)
-    const logs = [
-      log('a', 'gpt-6.2-sol', 1000, 200, 100, now),
-      log('a', 'gpt-6.2-astra', 1_003_000, 1000, 200, now + 1),
-      log('b', 'unpriced', 4400, 0, 50, older.getTime()),
-    ]
-    const message = logsMessage.fromObject({
-      resourceLogs: [{ scopeLogs: [{ logRecords: logs }] }],
-    })
-    const body = logsMessage.encode(message).finish()
-    for (let i = 0; i < 2; i++) {
-      const res = await fetch('http://127.0.0.1:' + port + '/v1/logs', {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-protobuf' },
-        body,
-      })
-      assert.equal(res.status, 200)
     }
     const tools = await client.listTools()
     const entry = tools.tools.find((x) =>
@@ -107,7 +89,12 @@ test(
     })
     const browser = await chromium.launch({ channel: 'msedge', headless: true })
     t.after(() => browser.close())
-    const page = await browser.newPage()
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text())
+    })
     await page.exposeFunction('invoke', (p) => tool(p.name, p.arguments))
     await page.route('http://usage.test/**', (route) =>
       route.fulfill({
@@ -126,26 +113,27 @@ test(
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 阅读器' }).click()
     await ui.getByRole('button', { name: '展开 修复封面加载' }).click()
+    await ui.getByRole('row', { name: /gpt-6.2-sol.*1\.1K.*20\.0%/ }).waitFor()
     await ui
       .getByRole('button', { name: 'gpt-6.2-sol', exact: true })
       .last()
       .click()
     const detail = ui.locator('aside')
     await detail.getByText('0.8K', { exact: true }).waitFor()
-    const priced = now >= Date.parse('2026-11-25')
+    const priced = now >= Date.parse('2026-11-25T00:00:00+08:00')
     await detail
       .getByText(priced ? '$0.00262' : '待估算', { exact: true })
       .first()
       .waitFor()
+    await page.screenshot({ path: 'test-results/usage-jsonl-details.png' })
     await ui.getByRole('combobox').selectOption('0')
     await ui.getByText('1.009M', { exact: true }).first().waitFor()
-    await ui.getByRole('button', { name: 'unpriced' }).click()
+    await ui.getByRole('button', { name: '展开 书库' }).click()
+    await ui.getByRole('button', { name: '更新目录', exact: true }).click()
     await detail.getByText('1 笔请求待估算').waitFor()
-    await ui.getByRole('button', { name: '采集设置' }).click()
-    await ui.getByRole('button', { name: '停止采集' }).click()
-    await ui.getByRole('button', { name: '启用本地统计' }).waitFor()
-    await ui.getByRole('button', { name: '清除统计' }).click()
-    await ui.getByRole('button', { name: '确认清除' }).click()
-    await ui.getByText('本地统计已清除').waitFor()
+    appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, Date.now()))
+    await ui.getByText('1.012M', { exact: true }).first().waitFor()
+    await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })
+    assert.deepEqual(errors, [])
   },
 )

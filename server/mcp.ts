@@ -4,7 +4,6 @@ import type { OpenAIUiToolMetadata } from '@openai/mcp-extensions'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { report } from './report.ts'
-import { clearUsage, setCollection, startReceiver } from './control.ts'
 
 const server = new McpServer({ name: 'codex-usage', version: '0.1.0' })
 const uri = 'ui://codex-usage/global.html'
@@ -50,28 +49,4 @@ server.registerTool(
     content: [],
   }),
 )
-server.registerTool(
-  'usage_collection',
-  {
-    title: '管理本地采集',
-    inputSchema: { enabled: z.boolean() },
-    _meta: appOnly,
-  },
-  async ({ enabled }) => ({
-    content: [{ type: 'text', text: await setCollection(enabled) }],
-  }),
-)
-server.registerTool(
-  'clear_usage',
-  {
-    title: '清除本地统计',
-    annotations: { destructiveHint: true },
-    _meta: appOnly,
-  },
-  async () => {
-    clearUsage()
-    return { content: [] }
-  },
-)
 await server.connect(new StdioServerTransport())
-await startReceiver().catch((e) => console.error(e.message))

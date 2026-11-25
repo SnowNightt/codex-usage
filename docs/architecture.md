@@ -1,2 +1,2 @@
 # 架构
-Codex 向本机 OTLP/HTTP 接收器导出日志。接收器与 stdio MCP 服务分进程运行，通过启用 WAL 的 SQLite 共享请求记录。App Server 提供会话与项目元数据。React 页面只调用本地 MCP 工具。Windows 登录时启动脚本检查采集开关，已启用才运行接收器。
+React 面板通过 stdio MCP 服务查询用量。服务只读扫描 Codex 活动和归档会话的 JSONL，记住每份文件的已读位置，刷新时读取追加的记录。用量取自逐请求记录，会话名称来自本地会话索引，项目归属由 App Server 提供。

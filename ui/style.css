@@ -23,7 +23,6 @@ main {
   padding: clamp(18px, 3vw, 48px);
 }
 header,
-.actions,
 .aside-title,
 .subtotal,
 .tree {
@@ -38,10 +37,6 @@ header,
 header {
   gap: 16px;
   margin-bottom: 28px;
-}
-.actions {
-  gap: 8px;
-  flex-wrap: wrap;
 }
 h1,
 h2,
@@ -90,7 +85,6 @@ article {
   min-width: 0;
 }
 .metrics,
-.settings,
 aside,
 .scroll {
   background: var(--paper);
@@ -197,17 +191,9 @@ article tr:has(td):hover,
   text-align: center;
   color: var(--muted);
 }
-.empty button {
-  margin-left: 12px;
-}
-.settings,
 aside {
   padding: 20px;
 }
-.settings {
-  margin-bottom: 20px;
-}
-.settings h2,
 .aside-title h2 {
   margin: 0;
 }

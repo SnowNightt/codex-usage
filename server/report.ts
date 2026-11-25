@@ -1,23 +1,9 @@
-import { db, collection } from './db.ts'
+import { basename } from 'node:path'
 import prices from './prices.json' with { type: 'json' }
-import { resolveThreads } from './threads.ts'
+import { resolveProjects } from './projects.ts'
+import { readThreadNames, readUsage, type RequestUsage } from './rollout.ts'
 
-type Usage = {
-  time: number
-  thread: string
-  model: string | null
-  input: number | null
-  cached: number | null
-  output: number | null
-  writes: number | null
-  retention: string | null
-  tier: string | null
-  elapsed: number | null
-  project: string | null
-  label: string | null
-  name: string | null
-}
-export const categories = [
+const categories = [
   '未命中输入',
   '缓存命中输入',
   '输出',
@@ -39,7 +25,6 @@ export type Row = {
   pending: number
   usd: number
   hit: number | null
-  tps: number | null
   details: Line[]
   children: Row[]
 }
@@ -54,8 +39,6 @@ type Bucket = {
   hitTokens: number
   input: number
   incompleteCache: boolean
-  timedOutput: number
-  elapsed: number
   lines: Map<string, Omit<Line, 'usd'> & { picos: bigint }>
   children: Map<string, Bucket>
 }
@@ -71,8 +54,6 @@ function bucket(id: string, name: string): Bucket {
     hitTokens: 0,
     input: 0,
     incompleteCache: false,
-    timedOutput: 0,
-    elapsed: 0,
     lines: new Map(),
     children: new Map<string, Bucket>(),
   }
@@ -82,7 +63,7 @@ function child(b: Bucket, key: string, name: string) {
     b.children.set(key, bucket(JSON.stringify([b.id, key]), name))
   return b.children.get(key)!
 }
-function quote(r: Usage) {
+function quote(r: RequestUsage) {
   let tier = r.tier
   if (tier === 'default') tier = 'standard'
   if (tier === 'priority') tier = 'fast'
@@ -99,8 +80,6 @@ function quote(r: Usage) {
     r.time >= Date.parse('2026-12-01T00:00:00-08:00')
   const canPrice =
     rates && r.time >= Date.parse(prices.from) && !expired && r.input !== null
-  const writeIndex =
-    r.retention === '12h' ? 4 : r.retention === '30m' ? 3 : null
   const writes = r.writes
   const tokens = [
     r.input !== null && r.cached !== null && writes !== null
@@ -111,16 +90,14 @@ function quote(r: Usage) {
     writes,
   ]
   const lines = categories.slice(0, writes === 0 ? 3 : 4).map((category, i) => {
-    const index = i === 3 ? writeIndex : [0, 2, 1][i]
-    const rate =
-      canPrice && index !== null ? rates[index + (long ? 5 : 0)] : null
+    const rate = canPrice && i !== 3 ? rates[[0, 2, 1][i] + (long ? 5 : 0)] : null
     return { category, rate, tokens: tokens[i] }
   })
   return {
     lines,
     basis: [
       r.model ?? '模型未上报',
-      tier ?? '档位未上报',
+      tier ? '配置档位 ' + tier : '档位未上报',
       r.input === null ? '输入未上报' : long ? '长上下文' : '短上下文',
     ].join(' · '),
     pending:
@@ -128,7 +105,7 @@ function quote(r: Usage) {
       lines.some((l) => l.tokens === null || l.rate === null),
   }
 }
-function add(b: Bucket, r: Usage, q: ReturnType<typeof quote>) {
+function add(b: Bucket, r: RequestUsage, q: ReturnType<typeof quote>) {
   b.requests++
   if (r.input === null || r.output === null) b.missing++
   else b.total += r.input + r.output
@@ -137,10 +114,6 @@ function add(b: Bucket, r: Usage, q: ReturnType<typeof quote>) {
   else {
     b.input += r.input
     b.hitTokens += r.cached
-  }
-  if (r.elapsed && r.output !== null) {
-    b.elapsed += r.elapsed
-    b.timedOutput += r.output
   }
   for (const l of q.lines) {
     const rate = q.pending ? null : l.rate
@@ -173,7 +146,6 @@ function finish(b: Bucket): Row {
     pending: b.pending,
     usd: Number(b.picos) / 1e12,
     hit: b.incompleteCache || !b.input ? null : b.hitTokens / b.input,
-    tps: b.elapsed ? (b.timedOutput * 1000) / b.elapsed : null,
     details: [...b.lines.values()]
       .sort((a, b) => a.basis.localeCompare(b.basis))
       .map((l) => ({
@@ -189,18 +161,21 @@ function finish(b: Bucket): Row {
   }
 }
 export async function report(from: number, to: number) {
-  await resolveThreads(from, to)
+  const rows = await readUsage(from, to)
+  const names = readThreadNames()
+  const assigned = await resolveProjects([...new Set(rows.map((row) => row.thread))])
   const all = bucket('all', '全部模型'),
     projects = bucket('projects', '项目')
-  const rows = db.prepare(
-    'SELECT r.*, t.project,t.label,t.name FROM requests r LEFT JOIN threads t ON t.id=r.thread WHERE time>=? AND time<? ORDER BY time',
-  )
-  for (const row of rows.iterate(from, to)) {
-    const r = row as Usage,
-      q = quote(r),
-      model = r.model ?? '未上报'
-    const project = child(projects, r.project ?? '', r.label ?? '项目未上报')
-    const thread = child(project, r.thread, r.name ?? r.thread)
+  for (const r of rows) {
+    const q = quote(r)
+    const model = r.model ?? '未上报'
+    const assignment = assigned.get(r.thread)
+    const project = child(
+      projects,
+      assignment?.id ?? r.cwd,
+      assignment?.name ?? (basename(r.cwd) || r.cwd || '项目未上报'),
+    )
+    const thread = child(project, r.thread, names.get(r.thread) ?? r.thread)
     for (const b of [
       all,
       child(all, model, model),
@@ -213,7 +188,6 @@ export async function report(from: number, to: number) {
   return {
     total: finish(all),
     projects: finish(projects).children,
-    collection: collection() ?? { enabled: 0, started: null },
   }
 }
 export type Report = Awaited<ReturnType<typeof report>>
