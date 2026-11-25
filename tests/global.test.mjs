@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from '@playwright/test'
 
 test(
-  '从本地 JSONL 查看会话汇总、缓存命中率和费用并自动刷新',
+  '按日期筛选本地会话用量并查看费用、缓存命中率和自动刷新',
   { timeout: 120000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-usage-check-'))
@@ -22,10 +23,15 @@ test(
     }
     const a = '019ad438-aa00-7000-8000-000000000001'
     const b = '019ad438-aa00-7000-8000-000000000002'
+    const c = '019ad438-aa00-7000-8000-000000000003'
     const active = join(sessions, `rollout-2026-11-25T10-00-00-${a}.jsonl`)
-    const archived = join(archive, `rollout-2026-11-17T10-00-00-${b}.jsonl`)
+    const archived = join(archive, `rollout-2026-11-17T10-00-00-${b}.jsonl.zst`)
+    const legacy = join(archive, `rollout-2026-10-11T10-00-00-${c}.jsonl.zst`)
     const now = Date.now() - 2000
-    const old = Date.parse('2026-11-17T10:00:00+08:00')
+    const old = new Date(now)
+    old.setDate(old.getDate() - 10)
+    const older = new Date(now)
+    older.setDate(older.getDate() - 45)
     function record(type, payload, at = now) {
       return JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
     }
@@ -42,6 +48,19 @@ test(
         },
       }, at)
     }
+    function tokenCount(input, cached, output, at) {
+      const usage = {
+        input_tokens: input,
+        cached_input_tokens: cached,
+        output_tokens: output,
+        cache_write_input_tokens: 0,
+        total_tokens: input + output,
+      }
+      return record('event_msg', {
+        type: 'token_count',
+        info: { total_token_usage: usage, last_token_usage: usage },
+      }, at)
+    }
     const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100)
     writeFileSync(active, [
       record('session_meta', { id: a, cwd: join(dir, '阅读器') }),
@@ -54,15 +73,23 @@ test(
       record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
       response(a, 'turn-2', 'resp-2', 1_003_000, 1000, 200),
     ].join(''))
-    writeFileSync(archived, [
+    writeFileSync(archived, zstdCompressSync([
       record('session_meta', { id: b, cwd: join(dir, '书库') }, old),
       record('event_msg', { type: 'thread_settings_applied', thread_id: b, thread_settings: { service_tier: 'default' } }, old),
       record('turn_context', { turn_id: 'old-turn', model: 'gpt-6.2-sol' }, old),
       response(b, 'old-turn', 'resp-1', 4400, 0, 50, old),
-    ].join(''))
+      tokenCount(4400, 0, 50, old),
+    ].join('')))
+    writeFileSync(legacy, zstdCompressSync([
+      record('session_meta', { id: c, cwd: join(dir, '旧项目') }, older),
+      record('turn_context', { turn_id: 'legacy-turn', model: 'gpt-6.2-sol' }, older),
+      tokenCount(5800, 500, 200, older),
+      tokenCount(5800, 500, 200, older.getTime() + 1000),
+    ].join('')))
     writeFileSync(join(home, 'session_index.jsonl'), [
       { id: a, thread_name: '修复封面加载' },
       { id: b, thread_name: '更新目录' },
+      { id: c, thread_name: '初版需求' },
     ].map((entry) => JSON.stringify(entry) + '\n').join(''))
 
     const client = new Client({ name: 'acceptance', version: '1' })
@@ -124,14 +151,19 @@ test(
     await detail.getByText('0.8K', { exact: true }).waitFor()
     await detail.getByText('$0.00262', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-details.png' })
-    await ui.getByRole('combobox').selectOption('0')
+    await ui.getByRole('combobox').selectOption('30')
     await ui.getByText('1.009M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 书库' }).click()
     await ui.getByRole('button', { name: '更新目录', exact: true }).click()
     await detail.getByText('$0.0093', { exact: true }).waitFor({ timeout: 5000 })
     await page.screenshot({ path: 'test-results/usage-jsonl-history.png' })
+    await ui.getByRole('combobox').selectOption('0')
+    await ui.getByText('1.015M', { exact: true }).first().waitFor()
+    await ui.getByRole('button', { name: '展开 旧项目' }).click()
+    await ui.getByRole('row', { name: /初版需求.*6K.*待估算/ }).waitFor()
+    await page.screenshot({ path: 'test-results/usage-jsonl-all-time.png' })
     appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, Date.now()))
-    await ui.getByText('1.012M', { exact: true }).first().waitFor()
+    await ui.getByText('1.018M', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })
     assert.deepEqual(errors, [])
   },

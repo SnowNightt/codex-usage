@@ -17,7 +17,7 @@ npm run plugin:install
 
 ## 数据与统计
 
-- 插件只读访问 `CODEX_HOME` 下的 `sessions`、`archived_sessions` 和会话名称索引。`CODEX_HOME` 默认为 `%USERPROFILE%\.codex`。用量覆盖本机留存了逐请求记录的历史。
+- 插件只读访问 `CODEX_HOME` 下的 `sessions`、`archived_sessions` 和会话名称索引。`CODEX_HOME` 默认为 `%USERPROFILE%\.codex`。历史用量来自本机保留的 `.jsonl` 和 `.jsonl.zst` 会话，支持旧版 `token_count` 用量事件。
 - 日期按本地日历日筛选。项目归属使用 App Server 的项目 ID 和名称；未分配项目的会话按工作目录分组。缓存命中率为命中输入总数除以输入总数。
 - API 等值根据日志中记录的配置模型、档位和输入长度估算，所选范围内的历史请求也使用本地价目表。缺少计数、档位、价格或缓存写入保留期时，对应请求显示「待估算」。[本地价目表](server/prices.json) · [OpenAI 定价](https://developers.openai.com/api/docs/pricing)
 

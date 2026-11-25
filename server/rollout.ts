@@ -1,6 +1,8 @@
 import { createReadStream, existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { compose } from 'node:stream'
+import { createZstdDecompress } from 'node:zlib'
 
 export type RequestUsage = {
   time: number
@@ -22,15 +24,24 @@ type TokenCounts = {
   cache_write_input_tokens?: number
 }
 type RolloutLine =
-  | { type: 'session_meta'; payload: { cwd: string } }
+  | { type: 'session_meta'; payload: { id: string; cwd: string } }
   | { type: 'turn_context'; payload: { turn_id: string; model: string } }
   | {
       type: 'event_msg'
-      payload: {
-        type: 'thread_settings_applied'
-        thread_id: string
-        thread_settings: { service_tier?: string | null }
-      }
+      timestamp: string
+      payload:
+        | {
+            type: 'thread_settings_applied'
+            thread_id: string
+            thread_settings: { service_tier?: string | null }
+          }
+        | {
+            type: 'token_count'
+            info?: {
+              total_token_usage: { total_tokens: number }
+              last_token_usage?: TokenCounts
+            } | null
+          }
     }
   | {
       type: 'token_usage_record'
@@ -44,17 +55,44 @@ type Rollout = {
   modified: number
   created: number
   cwd: string
+  thread: string
+  turn: string
   models: Map<string, string>
   tiers: Map<string, string | null>
+  lastTokenTotal: number | null
+  lastDetailed: { turn: string; usage: TokenCounts } | null
   requests: RequestUsage[]
 }
 
 const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
 const files = new Map<string, Rollout>()
 
+function addUsage(
+  rollout: Rollout,
+  timestamp: string,
+  thread: string,
+  turn: string,
+  response: string,
+  usage: TokenCounts,
+) {
+  rollout.requests.push({
+    time: Date.parse(timestamp),
+    thread,
+    response,
+    cwd: rollout.cwd,
+    model: rollout.models.get(turn) ?? null,
+    input: usage.input_tokens ?? null,
+    cached: usage.cached_input_tokens ?? null,
+    output: usage.output_tokens ?? null,
+    writes: usage.cache_write_input_tokens ?? null,
+    tier: rollout.tiers.get(thread) ?? null,
+  })
+}
+
 function readRecord(line: string, rollout: Rollout) {
   if (
     !line.includes('"token_usage_record"') &&
+    !line.includes('"token_count"') &&
     !line.includes('"turn_context"') &&
     !line.includes('"thread_settings_applied"') &&
     !line.includes('"session_meta"')
@@ -63,9 +101,11 @@ function readRecord(line: string, rollout: Rollout) {
   switch (record.type) {
     case 'session_meta':
       rollout.cwd = record.payload.cwd
+      rollout.thread = record.payload.id
       break
     case 'turn_context': {
       const { turn_id, model } = record.payload
+      rollout.turn = turn_id
       rollout.models.set(turn_id, model)
       break
     }
@@ -74,21 +114,37 @@ function readRecord(line: string, rollout: Rollout) {
         const { thread_id, thread_settings } = record.payload
         rollout.tiers.set(thread_id, thread_settings.service_tier ?? null)
       }
+      if (record.payload.type === 'token_count') {
+        const { info } = record.payload
+        if (!info?.last_token_usage) break
+        const total = info.total_token_usage.total_tokens
+        // Rate-limit updates can repeat the last usage without advancing the total.
+        if (total === rollout.lastTokenTotal) break
+        rollout.lastTokenTotal = total
+        const usage = info.last_token_usage
+        const detailed = rollout.lastDetailed
+        rollout.lastDetailed = null
+        if (
+          detailed?.turn === rollout.turn &&
+          detailed.usage.input_tokens === usage.input_tokens &&
+          detailed.usage.cached_input_tokens === usage.cached_input_tokens &&
+          detailed.usage.output_tokens === usage.output_tokens &&
+          detailed.usage.cache_write_input_tokens === usage.cache_write_input_tokens
+        ) break
+        addUsage(
+          rollout,
+          record.timestamp,
+          rollout.thread,
+          rollout.turn,
+          `token_count:${record.timestamp}:${total}`,
+          usage,
+        )
+      }
       break
     case 'token_usage_record': {
       const { thread_id, turn_id, response_id, usage } = record.payload
-      rollout.requests.push({
-        time: Date.parse(record.timestamp),
-        thread: thread_id,
-        response: response_id,
-        cwd: rollout.cwd,
-        model: rollout.models.get(turn_id) ?? null,
-        input: usage.input_tokens ?? null,
-        cached: usage.cached_input_tokens ?? null,
-        output: usage.output_tokens ?? null,
-        writes: usage.cache_write_input_tokens ?? null,
-        tier: rollout.tiers.get(thread_id) ?? null,
-      })
+      rollout.lastDetailed = { turn: turn_id, usage }
+      addUsage(rollout, record.timestamp, thread_id, turn_id, response_id, usage)
       break
     }
   }
@@ -96,7 +152,12 @@ function readRecord(line: string, rollout: Rollout) {
 
 async function scan() {
   const paths = new Set(globSync(
-    ['sessions/**/rollout-*.jsonl', 'archived_sessions/**/rollout-*.jsonl'],
+    [
+      'sessions/**/rollout-*.jsonl',
+      'sessions/**/rollout-*.jsonl.zst',
+      'archived_sessions/**/rollout-*.jsonl',
+      'archived_sessions/**/rollout-*.jsonl.zst',
+    ],
     { cwd: home },
   ))
   for (const file of files.keys()) {
@@ -108,8 +169,9 @@ async function scan() {
     if (!info) continue
     const previous = files.get(file)
     if (previous?.size === info.size && previous.modified === info.mtimeMs) continue
+    const compressed = file.endsWith('.zst')
     const rollout: Rollout =
-      previous && previous.created === info.birthtimeMs && previous.size < info.size
+      !compressed && previous && previous.created === info.birthtimeMs && previous.size < info.size
         ? previous
         : {
             offset: 0,
@@ -117,16 +179,21 @@ async function scan() {
             modified: 0,
             created: info.birthtimeMs,
             cwd: '',
+            thread: '',
+            turn: '',
             models: new Map(),
             tiers: new Map(),
+            lastTokenTotal: null,
+            lastDetailed: null,
             requests: [],
           }
     if (rollout.offset < info.size) {
-      const stream = createReadStream(path, {
+      const source = createReadStream(path, {
         start: rollout.offset,
         end: info.size - 1,
-        encoding: 'utf8',
       })
+      const stream = (compressed ? compose(source, createZstdDecompress()) : source)
+        .setEncoding('utf8')
       let tail = ''
       for await (const chunk of stream) {
         const lines = (tail + chunk).split('\n')
