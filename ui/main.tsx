@@ -15,7 +15,7 @@ async function call(name: string, args: Record<string, unknown>) {
     )
   return res
 }
-const number = new Intl.NumberFormat('zh-CN')
+const tokenNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 })
 const money = (n: number) =>
   n.toLocaleString('en-US', {
     style: 'currency',
@@ -23,11 +23,16 @@ const money = (n: number) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 6,
   })
-const fmt = (n: number | null) => (n === null ? '未上报' : number.format(n))
+function formatTokens(n: number | null) {
+  if (n === null) return '未上报'
+  return n >= 1_000_000
+    ? `${tokenNumber.format(n / 1_000_000)}M`
+    : `${tokenNumber.format(n / 1_000)}K`
+}
 function tokens(r: Row) {
   return r.missing === r.requests && r.missing
     ? '未上报'
-    : fmt(r.total) + (r.missing ? '（部分未上报）' : '')
+    : formatTokens(r.total) + (r.missing ? '（部分未上报）' : '')
 }
 function amount(r: Row) {
   return r.pending === r.requests && r.pending
@@ -331,7 +336,7 @@ function Dashboard() {
                       )}
                       <tr>
                         <td>{l.category}</td>
-                        <td>{fmt(l.tokens)}</td>
+                        <td>{formatTokens(l.tokens)}</td>
                         <td>{l.rate === null ? '—' : money(l.rate)}</td>
                         <td>{l.usd === null ? '待估算' : money(l.usd)}</td>
                       </tr>

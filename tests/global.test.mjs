@@ -82,8 +82,8 @@ test(
     older.setDate(older.getDate() - 8)
     const logs = [
       log('a', 'gpt-6.2-sol', 1000, 200, 100, now),
-      log('a', 'gpt-6.2-astra', 3000, 1000, 200, now + 1),
-      log('b', 'unpriced', 400, 0, 50, older.getTime()),
+      log('a', 'gpt-6.2-astra', 1_003_000, 1000, 200, now + 1),
+      log('b', 'unpriced', 4400, 0, 50, older.getTime()),
     ]
     const message = logsMessage.fromObject({
       resourceLogs: [{ scopeLogs: [{ logRecords: logs }] }],
@@ -123,7 +123,7 @@ test(
     )
     await page.goto('http://usage.test/')
     const ui = page.frameLocator('iframe')
-    await ui.getByText('4,300', { exact: true }).first().waitFor()
+    await ui.getByText('1.004M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 阅读器' }).click()
     await ui.getByRole('button', { name: '展开 修复封面加载' }).click()
     await ui
@@ -131,14 +131,14 @@ test(
       .last()
       .click()
     const detail = ui.locator('aside')
-    await detail.getByText('800', { exact: true }).waitFor()
+    await detail.getByText('0.8K', { exact: true }).waitFor()
     const priced = now >= Date.parse('2026-11-25')
     await detail
       .getByText(priced ? '$0.00262' : '待估算', { exact: true })
       .first()
       .waitFor()
     await ui.getByRole('combobox').selectOption('0')
-    await ui.getByText('4,750', { exact: true }).first().waitFor()
+    await ui.getByText('1.009M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: 'unpriced' }).click()
     await detail.getByText('1 笔请求待估算').waitFor()
     await ui.getByRole('button', { name: '采集设置' }).click()
