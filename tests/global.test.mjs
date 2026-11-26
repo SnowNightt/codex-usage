@@ -14,7 +14,7 @@ test(
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-usage-check-'))
     const home = join(dir, 'codex')
-    const sessions = join(home, 'sessions', '2026', '11', '25')
+    const sessions = join(home, 'sessions', '2027', '04', '30')
     const archive = join(home, 'archived_sessions')
     for (const folder of [sessions, archive]) mkdirSync(folder, { recursive: true })
     const env = {
@@ -24,18 +24,16 @@ test(
     const a = '019ad438-aa00-7000-8000-000000000001'
     const b = '019ad438-aa00-7000-8000-000000000002'
     const c = '019ad438-aa00-7000-8000-000000000003'
-    const active = join(sessions, `rollout-2026-11-25T10-00-00-${a}.jsonl`)
-    const archived = join(archive, `rollout-2026-11-17T10-00-00-${b}.jsonl.zst`)
-    const legacy = join(archive, `rollout-2026-10-11T10-00-00-${c}.jsonl.zst`)
-    const now = Date.now() - 2000
-    const old = new Date(now)
-    old.setDate(old.getDate() - 10)
-    const older = new Date(now)
-    older.setDate(older.getDate() - 45)
-    function record(type, payload, at = now) {
+    const active = join(sessions, `rollout-2027-04-30T11-59-58-${a}.jsonl`)
+    const archived = join(archive, `rollout-2027-04-20T12-00-00-${b}.jsonl.zst`)
+    const legacy = join(archive, `rollout-2027-04-16T23-59-59-${c}.jsonl.zst`)
+    const now = Date.parse('2027-04-30T12:00:00+08:00')
+    const old = Date.parse('2027-04-20T12:00:00+08:00')
+    const twoWeekStart = Date.parse('2027-04-17T00:00:00+08:00')
+    function record(type, payload, at = now - 2000) {
       return JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
     }
-    function response(thread, turn, id, input, cached, output, at = now) {
+    function response(thread, turn, id, input, cached, output, at = now - 2000) {
       return record('token_usage_record', {
         thread_id: thread,
         turn_id: turn,
@@ -81,10 +79,11 @@ test(
       tokenCount(4400, 0, 50, old),
     ].join('')))
     writeFileSync(legacy, zstdCompressSync([
-      record('session_meta', { id: c, cwd: join(dir, '旧项目') }, older),
-      record('turn_context', { turn_id: 'legacy-turn', model: 'gpt-6.2-sol' }, older),
-      tokenCount(5800, 500, 200, older),
-      tokenCount(5800, 500, 200, older.getTime() + 1000),
+      record('session_meta', { id: c, cwd: join(dir, '旧项目') }, twoWeekStart - 1),
+      record('turn_context', { turn_id: 'legacy-turn', model: 'gpt-6.2-sol' }, twoWeekStart - 1),
+      response(c, 'legacy-turn', 'before-range', 900, 0, 100, twoWeekStart - 1),
+      tokenCount(5800, 500, 200, twoWeekStart),
+      tokenCount(5800, 500, 200, twoWeekStart + 1000),
     ].join('')))
     writeFileSync(join(home, 'session_index.jsonl'), [
       { id: a, thread_name: '修复封面加载' },
@@ -117,7 +116,8 @@ test(
     })
     const browser = await chromium.launch({ channel: 'msedge', headless: true })
     t.after(() => browser.close())
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Shanghai' })
+    await page.clock.setFixedTime(now)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('console', (message) => {
@@ -139,30 +139,32 @@ test(
     await page.goto('http://usage.test/')
     const ui = page.frameLocator('iframe')
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
+    const range = ui.getByRole('combobox', { name: '时间范围' })
+    assert.equal(await range.locator('option:checked').textContent(), '最近一周')
     await ui.getByText('1 笔请求待估算', { exact: true }).waitFor()
     await ui.getByRole('button', { name: '展开 阅读器' }).click()
     await ui.getByRole('button', { name: '展开 修复封面加载' }).click()
-    await ui.getByRole('row', { name: /gpt-6.2-sol.*1\.1K.*20\.0%/ }).waitFor()
+    await ui.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%.*\$0\.00$/ }).waitFor()
     await ui
       .getByRole('button', { name: 'gpt-6.2-sol', exact: true })
       .last()
       .click()
     const detail = ui.locator('aside')
-    await detail.getByText('0.8K', { exact: true }).waitFor()
-    await detail.getByText('$0.00262', { exact: true }).first().waitFor()
+    await detail.getByRole('row', { name: '未命中输入 0.8K $2.00 $0.00', exact: true }).waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-details.png' })
-    await ui.getByRole('combobox').selectOption('30')
-    await ui.getByText('1.009M', { exact: true }).first().waitFor()
+    await range.selectOption({ label: '最近一个月' })
+    await ui.getByText('1.016M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 书库' }).click()
     await ui.getByRole('button', { name: '更新目录', exact: true }).click()
-    await detail.getByText('$0.0093', { exact: true }).waitFor({ timeout: 5000 })
+    await detail.getByText('API 等值', { exact: true }).locator('..')
+      .getByText('$0.01', { exact: true }).waitFor({ timeout: 5000 })
     await page.screenshot({ path: 'test-results/usage-jsonl-history.png' })
-    await ui.getByRole('combobox').selectOption('0')
+    await range.selectOption({ label: '最近两周' })
     await ui.getByText('1.015M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 旧项目' }).click()
     await ui.getByRole('row', { name: /初版需求.*6K.*待估算/ }).waitFor()
-    await page.screenshot({ path: 'test-results/usage-jsonl-all-time.png' })
-    appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, Date.now()))
+    await page.screenshot({ path: 'test-results/usage-jsonl-two-weeks.png' })
+    appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, now))
     await ui.getByText('1.018M', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })
     assert.deepEqual(errors, [])

@@ -16,12 +16,12 @@ async function call(name: string, args: Record<string, unknown>) {
   return res
 }
 const tokenNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 })
-const money = (n: number) =>
+const money = (n: number, maximumFractionDigits = 2) =>
   n.toLocaleString('en-US', {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
+    maximumFractionDigits,
   })
 function formatTokens(n: number | null) {
   if (n === null) return '未上报'
@@ -55,7 +55,7 @@ function Dashboard() {
       start.setDate(start.getDate() - days + 1)
       try {
         const res = await call('usage_report', {
-          from: days ? start.getTime() : 0,
+          from: start.getTime(),
           to: end.getTime() + 1,
         })
         if (mounted) {
@@ -138,15 +138,15 @@ function Dashboard() {
           aria-label="时间范围"
           value={days}
           onChange={(e) => {
-            setDays(+e.target.value)
+            setDays(Number(e.target.value))
             setData(undefined)
             choose(undefined)
           }}
         >
           <option value="1">今天</option>
-          <option value="7">最近 7 天</option>
-          <option value="30">最近 30 天</option>
-          <option value="0">全部时间</option>
+          <option value="7">最近一周</option>
+          <option value="14">最近两周</option>
+          <option value="30">最近一个月</option>
         </select>
       </header>
       {error && <p role="alert">{error}</p>}
@@ -252,7 +252,7 @@ function Dashboard() {
                       <tr>
                         <td>{l.category}</td>
                         <td>{formatTokens(l.tokens)}</td>
-                        <td>{l.rate === null ? '—' : money(l.rate)}</td>
+                        <td>{l.rate === null ? '—' : money(l.rate, 6)}</td>
                         <td>{l.usd === null ? '待估算' : money(l.usd)}</td>
                       </tr>
                     </Fragment>
