@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -14,7 +14,7 @@ test(
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-usage-check-'))
     const home = join(dir, 'codex')
-    const sessions = join(home, 'sessions', '2027', '04', '30')
+    const sessions = join(home, 'sessions', '2027', '04', '29')
     const archive = join(home, 'archived_sessions')
     for (const folder of [sessions, archive]) mkdirSync(folder, { recursive: true })
     const env = {
@@ -24,12 +24,13 @@ test(
     const a = '019ad438-aa00-7000-8000-000000000001'
     const b = '019ad438-aa00-7000-8000-000000000002'
     const c = '019ad438-aa00-7000-8000-000000000003'
-    const active = join(sessions, `rollout-2027-04-30T11-59-58-${a}.jsonl`)
+    const active = join(sessions, `rollout-2027-04-29T23-59-59-${a}.jsonl`)
     const archived = join(archive, `rollout-2027-04-20T12-00-00-${b}.jsonl.zst`)
-    const legacy = join(archive, `rollout-2027-04-16T23-59-59-${c}.jsonl.zst`)
+    const legacy = join(archive, `rollout-2027-04-16T11-59-59-${c}.jsonl.zst`)
     const now = Date.parse('2027-04-30T12:00:00+08:00')
     const old = Date.parse('2027-04-20T12:00:00+08:00')
-    const twoWeekStart = Date.parse('2027-04-17T00:00:00+08:00')
+    const previousEvening = Date.parse('2027-04-29T23:59:59+08:00')
+    const twoWeekStart = Date.parse('2027-04-16T12:00:00+08:00')
     function record(type, payload, at = now - 2000) {
       return JSON.stringify({ timestamp: new Date(at).toISOString(), type, payload }) + '\n'
     }
@@ -59,11 +60,11 @@ test(
         info: { total_token_usage: usage, last_token_usage: usage },
       }, at)
     }
-    const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100)
+    const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100, previousEvening)
     writeFileSync(active, [
-      record('session_meta', { id: a, cwd: join(dir, '阅读器') }),
-      record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }),
-      record('turn_context', { turn_id: 'turn-1', model: 'gpt-6.2-sol' }),
+      record('session_meta', { id: a, cwd: join(dir, '阅读器') }, previousEvening),
+      record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }, previousEvening),
+      record('turn_context', { turn_id: 'turn-1', model: 'gpt-6.2-sol' }, previousEvening),
       sol,
       sol,
       record('event_msg', { type: 'token_count', info: { total_token_usage: { total_tokens: 1100 } } }),
@@ -85,6 +86,10 @@ test(
       tokenCount(5800, 500, 200, twoWeekStart),
       tokenCount(5800, 500, 200, twoWeekStart + 1000),
     ].join('')))
+    for (const [file, time] of [[active, now - 2000], [archived, old], [legacy, twoWeekStart + 1000]]) {
+      const modified = new Date(time)
+      utimesSync(file, modified, modified)
+    }
     writeFileSync(join(home, 'session_index.jsonl'), [
       { id: a, thread_name: '修复封面加载' },
       { id: b, thread_name: '更新目录' },
@@ -140,7 +145,7 @@ test(
     const ui = page.frameLocator('iframe')
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
     const range = ui.getByRole('combobox', { name: '时间范围' })
-    assert.equal(await range.locator('option:checked').textContent(), '最近一周')
+    assert.equal(await range.locator('option:checked').textContent(), '过去7天')
     await ui.getByText('1 笔请求待估算', { exact: true }).waitFor()
     await ui.getByRole('button', { name: '展开 阅读器' }).click()
     await ui.getByRole('button', { name: '展开 修复封面加载' }).click()
@@ -152,19 +157,22 @@ test(
     const detail = ui.locator('aside')
     await detail.getByRole('row', { name: '未命中输入 0.8K $2.00 $0.00', exact: true }).waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-details.png' })
-    await range.selectOption({ label: '最近一个月' })
+    await range.selectOption({ label: '过去30天' })
     await ui.getByText('1.016M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 书库' }).click()
     await ui.getByRole('button', { name: '更新目录', exact: true }).click()
     await detail.getByText('API 等值', { exact: true }).locator('..')
       .getByText('$0.01', { exact: true }).waitFor({ timeout: 5000 })
     await page.screenshot({ path: 'test-results/usage-jsonl-history.png' })
-    await range.selectOption({ label: '最近两周' })
+    await range.selectOption({ label: '过去24小时' })
+    await ui.getByText('1.004M', { exact: true }).first().waitFor()
+    await range.selectOption({ label: '过去14天' })
     await ui.getByText('1.015M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 旧项目' }).click()
     await ui.getByRole('row', { name: /初版需求.*6K.*待估算/ }).waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-two-weeks.png' })
     appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, now))
+    utimesSync(active, new Date(now), new Date(now))
     await ui.getByText('1.018M', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })
     assert.deepEqual(errors, [])

@@ -150,7 +150,7 @@ function readRecord(line: string, rollout: Rollout) {
   }
 }
 
-async function scan() {
+async function scan(from: number) {
   const paths = new Set(globSync(
     [
       'sessions/**/rollout-*.jsonl',
@@ -166,7 +166,7 @@ async function scan() {
   for (const file of paths) {
     const path = join(home, file)
     const info = statSync(path, { throwIfNoEntry: false })
-    if (!info) continue
+    if (!info || info.mtimeMs < from) continue
     const previous = files.get(file)
     if (previous?.size === info.size && previous.modified === info.mtimeMs) continue
     const compressed = file.endsWith('.zst')
@@ -210,10 +210,11 @@ async function scan() {
   }
 }
 
-let scanning: Promise<void> | undefined
+let scanning: { from: number; done: Promise<void> } | undefined
 export async function readUsage(from: number, to: number) {
-  scanning ??= scan().finally(() => { scanning = undefined })
-  await scanning
+  while (scanning && scanning.from > from) await scanning.done
+  scanning ??= { from, done: scan(from).finally(() => { scanning = undefined }) }
+  await scanning.done
   const seen = new Set<string>()
   const requests: RequestUsage[] = []
   for (const file of files.values()) {

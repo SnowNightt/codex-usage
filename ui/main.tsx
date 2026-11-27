@@ -49,14 +49,11 @@ function Dashboard() {
     let mounted = true,
       timer: ReturnType<typeof setTimeout>
     async function refresh() {
-      const end = new Date(),
-        start = new Date(end)
-      start.setHours(0, 0, 0, 0)
-      start.setDate(start.getDate() - days + 1)
+      const end = Date.now()
       try {
         const res = await call('usage_report', {
-          from: start.getTime(),
-          to: end.getTime() + 1,
+          from: end - days * 24 * 60 * 60 * 1000,
+          to: end + 1,
         })
         if (mounted) {
           setData(res.structuredContent as Report)
@@ -143,10 +140,10 @@ function Dashboard() {
             choose(undefined)
           }}
         >
-          <option value="1">今天</option>
-          <option value="7">最近一周</option>
-          <option value="14">最近两周</option>
-          <option value="30">最近一个月</option>
+          <option value="1">过去24小时</option>
+          <option value="7">过去7天</option>
+          <option value="14">过去14天</option>
+          <option value="30">过去30天</option>
         </select>
       </header>
       {error && <p role="alert">{error}</p>}
