@@ -7,6 +7,7 @@ import { createZstdDecompress } from 'node:zlib'
 export type RequestUsage = {
   time: number
   thread: string
+  turn: string | null
   response: string
   cwd: string
   model: string | null
@@ -56,7 +57,7 @@ type Rollout = {
   created: number
   cwd: string
   thread: string
-  turn: string
+  turn: string | null
   models: Map<string, string>
   tiers: Map<string, string | null>
   lastTokenTotal: number | null
@@ -71,16 +72,17 @@ function addUsage(
   rollout: Rollout,
   timestamp: string,
   thread: string,
-  turn: string,
+  turn: string | null,
   response: string,
   usage: TokenCounts,
 ) {
   rollout.requests.push({
     time: Date.parse(timestamp),
     thread,
+    turn,
     response,
     cwd: rollout.cwd,
-    model: rollout.models.get(turn) ?? null,
+    model: turn === null ? null : rollout.models.get(turn) ?? null,
     input: usage.input_tokens ?? null,
     cached: usage.cached_input_tokens ?? null,
     output: usage.output_tokens ?? null,
@@ -180,7 +182,7 @@ async function scan(from: number) {
             created: info.birthtimeMs,
             cwd: '',
             thread: '',
-            turn: '',
+            turn: null,
             models: new Map(),
             tiers: new Map(),
             lastTokenTotal: null,
@@ -211,7 +213,7 @@ async function scan(from: number) {
 }
 
 let scanning: { from: number; done: Promise<void> } | undefined
-export async function readUsage(from: number, to: number) {
+export async function readUsage(from: number, to: number, thread?: string) {
   while (scanning && scanning.from > from) await scanning.done
   scanning ??= { from, done: scan(from).finally(() => { scanning = undefined }) }
   await scanning.done
@@ -219,6 +221,7 @@ export async function readUsage(from: number, to: number) {
   const requests: RequestUsage[] = []
   for (const file of files.values()) {
     for (const request of file.requests) {
+      if (thread !== undefined && request.thread !== thread) continue
       const id = JSON.stringify([request.thread, request.response])
       if (seen.has(id)) continue
       seen.add(id)

@@ -28,6 +28,14 @@ export type Row = {
   details: Line[]
   children: Row[]
 }
+export type Session = {
+  id: string
+  rowId: string
+  name: string
+  projectId: string
+  project: string
+  latest: number
+}
 type Bucket = {
   id: string
   name: string
@@ -165,6 +173,7 @@ export async function report(from: number, to: number) {
   const assigned = await resolveProjects([...new Set(rows.map((row) => row.thread))])
   const all = bucket('all', '全部模型'),
     projects = bucket('projects', '项目')
+  const sessions = new Map<string, Session>()
   for (const r of rows) {
     const q = quote(r)
     const model = r.model ?? '未上报'
@@ -175,6 +184,16 @@ export async function report(from: number, to: number) {
       assignment?.name ?? (basename(r.cwd) || r.cwd || '项目未上报'),
     )
     const thread = child(project, r.thread, names.get(r.thread) ?? r.thread)
+    const session = sessions.get(r.thread)
+    if (!session || r.time > session.latest)
+      sessions.set(r.thread, {
+        id: r.thread,
+        rowId: thread.id,
+        name: thread.name,
+        projectId: project.id,
+        project: project.name,
+        latest: r.time,
+      })
     for (const b of [
       all,
       child(all, model, model),
@@ -187,6 +206,45 @@ export async function report(from: number, to: number) {
   return {
     total: finish(all),
     projects: finish(projects).children,
+    sessions: [...sessions.values()].sort((a, b) => b.latest - a.latest),
   }
 }
 export type Report = Awaited<ReturnType<typeof report>>
+
+export async function sessionReport(thread: string, from: number, to: number) {
+  const rows = await readUsage(from, to, thread)
+  const total = bucket(thread, '')
+  const turns = new Map<string | null, {
+    time: number
+    usage: Bucket
+    models: Set<string>
+    requests: (Row & { time: number })[]
+  }>()
+  for (const r of rows.sort((a, b) => a.time - b.time)) {
+    const model = r.model ?? '模型未上报'
+    let turn = turns.get(r.turn)
+    if (!turn) {
+      turn = { time: r.time, usage: bucket(r.turn ?? '', ''), models: new Set(), requests: [] }
+      turns.set(r.turn, turn)
+    }
+    const request = bucket(r.response, model)
+    const q = quote(r)
+    add(total, r, q)
+    add(turn.usage, r, q)
+    add(request, r, q)
+    turn.models.add(model)
+    turn.requests.push({ ...finish(request), time: r.time })
+  }
+  let number = 0
+  return {
+    total: finish(total),
+    turns: [...turns].map(([id, turn]) => ({
+      number: id === null ? null : ++number,
+      time: turn.time,
+      usage: finish(turn.usage),
+      models: [...turn.models],
+      requests: turn.requests,
+    })),
+  }
+}
+export type SessionReport = Awaited<ReturnType<typeof sessionReport>>

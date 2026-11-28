@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from '@playwright/test'
 
 test(
-  '按日期筛选本地会话用量并查看费用、缓存命中率和自动刷新',
+  '切换用量页签，筛选会话并查看费用、缓存命中率和自动刷新',
   { timeout: 120000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-usage-check-'))
@@ -143,7 +143,10 @@ test(
     )
     await page.goto('http://usage.test/')
     const ui = page.frameLocator('iframe')
+    const stats = ui.getByRole('tab', { name: 'Token 统计' })
+    const sessionTab = ui.getByRole('tab', { name: '会话详情' })
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
+    assert.equal(await stats.getAttribute('aria-selected'), 'true')
     const range = ui.getByRole('combobox', { name: '时间范围' })
     assert.equal(await range.locator('option:checked').textContent(), '过去7天')
     await ui.getByText('1 笔请求待估算', { exact: true }).waitFor()
@@ -164,6 +167,32 @@ test(
     await detail.getByText('API 等值', { exact: true }).locator('..')
       .getByText('$0.01', { exact: true }).waitFor({ timeout: 5000 })
     await page.screenshot({ path: 'test-results/usage-jsonl-history.png' })
+
+    await sessionTab.click()
+    const session = ui.getByRole('tabpanel', { name: '会话详情' })
+    const sessionPicker = ui.getByRole('combobox', { name: '会话', exact: true })
+    assert.equal(await sessionPicker.locator('option:checked').textContent(), '修复封面加载')
+    assert.equal(await range.locator('option:checked').textContent(), '过去30天')
+    await session.getByText('2 轮 · 2 笔模型请求', { exact: true }).waitFor()
+    await session.locator('summary').filter({ hasText: '第 1 轮' }).click()
+    await session.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%/ }).click()
+    await session.getByRole('row', { name: '未命中输入 0.8K $2.00 $0.00', exact: true }).waitFor()
+    await page.screenshot({ path: 'test-results/usage-session-details.png' })
+    await session.getByRole('button', { name: '关闭费用明细' }).click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await session.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%/ }).click()
+    await page.screenshot({ path: 'test-results/usage-session-mobile.png' })
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await sessionPicker.selectOption({ label: '更新目录' })
+    await session.getByRole('strong').filter({ hasText: /^4\.45K$/ }).waitFor()
+    await sessionPicker.selectOption({ label: '修复封面加载' })
+    await session.getByText('2 轮 · 2 笔模型请求', { exact: true }).waitFor()
+    await stats.click()
+    await ui.getByRole('button', { name: '更新目录', exact: true }).waitFor()
+    await detail.getByRole('button', { name: '查看会话详情' }).click()
+    await session.getByRole('strong').filter({ hasText: /^4\.45K$/ }).waitFor()
+    await stats.click()
+
     await range.selectOption({ label: '过去24小时' })
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
     await range.selectOption({ label: '过去14天' })

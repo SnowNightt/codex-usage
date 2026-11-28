@@ -1,62 +1,35 @@
 import { useEffect, useState, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App } from '@modelcontextprotocol/ext-apps'
 import type { Report, Row } from '../server/report.ts'
+import { call } from './client.ts'
+import { SessionDetails, SessionPicker, type Range } from './session.tsx'
+import { amount, CostDetails, hitRate, tokens, UsageMetrics } from './usage.tsx'
 import './style.css'
 
-const app = new App({ name: '用量统计', version: '0.1.0' })
-const connected = app.connect()
-async function call(name: string, args: Record<string, unknown>) {
-  await connected
-  const res = await app.callServerTool({ name, arguments: args })
-  if (res.isError)
-    throw new Error(
-      res.content?.map((c) => (c.type === 'text' ? c.text : '')).join(' '),
-    )
-  return res
-}
-const tokenNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 })
-const money = (n: number, maximumFractionDigits = 2) =>
-  n.toLocaleString('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: 2,
-    maximumFractionDigits,
-  })
-function formatTokens(n: number | null) {
-  if (n === null) return '未上报'
-  return n >= 1_000_000
-    ? `${tokenNumber.format(n / 1_000_000)}M`
-    : `${tokenNumber.format(n / 1_000)}K`
-}
-function tokens(r: Row) {
-  return r.missing === r.requests && r.missing
-    ? '未上报'
-    : formatTokens(r.total) + (r.missing ? '（部分未上报）' : '')
-}
-function amount(r: Row) {
-  return r.pending === r.requests && r.pending
-    ? '待估算'
-    : money(r.usd) + (r.pending ? ' + 待估算' : '')
-}
+const tabs = [
+  { id: 'statistics', label: 'Token 统计' },
+  { id: 'sessions', label: '会话详情' },
+] as const
+type View = typeof tabs[number]['id']
+
 function Dashboard() {
-  const [days, setDays] = useState(7),
-    [data, setData] = useState<Report>(),
-    [chosen, choose] = useState<string>(),
-    [open, expand] = useState<string[]>([])
+  const [days, setDays] = useState(7)
+  const [data, setData] = useState<{ report: Report; range: Range }>()
+  const [view, setView] = useState<View>('statistics')
+  const [thread, chooseSession] = useState<string>()
+  const [chosen, choose] = useState<string>()
+  const [open, expand] = useState<string[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
     let mounted = true,
       timer: ReturnType<typeof setTimeout>
     async function refresh() {
-      const end = Date.now()
+      const now = Date.now()
+      const range = { from: now - days * 24 * 60 * 60 * 1000, to: now + 1 }
       try {
-        const res = await call('usage_report', {
-          from: end - days * 24 * 60 * 60 * 1000,
-          to: end + 1,
-        })
+        const res = await call('usage_report', range)
         if (mounted) {
-          setData(res.structuredContent as Report)
+          setData({ report: res.structuredContent as Report, range })
           setError('')
         }
       } catch (e) {
@@ -70,16 +43,23 @@ function Dashboard() {
       clearTimeout(timer)
     }
   }, [days])
+  const report = data?.report
+  const sessionId = report?.sessions.find((session) => session.id === thread)?.id ?? report?.sessions[0]?.id
   const selected =
-    data &&
+    report &&
     [
-      data.total,
-      ...data.total.children,
-      ...data.projects.flatMap((p) => [
+      report.total,
+      ...report.total.children,
+      ...report.projects.flatMap((p) => [
         p,
         ...p.children.flatMap((t) => [t, ...t.children]),
       ]),
     ].find((r) => r.id === chosen)
+  const selectedSession = report?.sessions.find((session) => session.rowId === chosen)
+  function selectView(next: View) {
+    if (next === 'sessions') chooseSession(sessionId)
+    setView(next)
+  }
   function label(r: Row) {
     return (
       <button className="name" onClick={() => choose(r.id)}>
@@ -120,7 +100,7 @@ function Dashboard() {
             </div>
           </td>
           <td>{tokens(r)}</td>
-          <td>{r.hit === null ? '未上报' : (r.hit * 100).toFixed(1) + '%'}</td>
+          <td>{hitRate(r)}</td>
           <td>{amount(r)}</td>
         </tr>
         {expanded && r.children.map((c) => tree(c, depth + 1))}
@@ -129,9 +109,40 @@ function Dashboard() {
   }
   return (
     <main>
+      <div className="usage-tabs" role="tablist" aria-label="用量视图" onKeyDown={(event) => {
+        let next: View
+        switch (event.key) {
+          case 'Home': next = 'statistics'; break
+          case 'End': next = 'sessions'; break
+          case 'ArrowLeft':
+          case 'ArrowRight': next = view === 'statistics' ? 'sessions' : 'statistics'; break
+          default: return
+        }
+        event.preventDefault()
+        selectView(next)
+        document.getElementById(`tab-${next}`)!.focus()
+      }}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            id={`tab-${tab.id}`}
+            type="button"
+            role="tab"
+            aria-selected={view === tab.id}
+            aria-controls={`panel-${tab.id}`}
+            tabIndex={view === tab.id ? 0 : -1}
+            onClick={() => selectView(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
       <header>
-        <h1>用量统计</h1>
+        {view === 'statistics' ? <h1>用量统计</h1> : sessionId && report && (
+          <SessionPicker sessions={report.sessions} value={sessionId} onChange={chooseSession} />
+        )}
         <select
+          className="range-picker"
           aria-label="时间范围"
           value={days}
           onChange={(e) => {
@@ -147,125 +158,82 @@ function Dashboard() {
         </select>
       </header>
       {error && <p role="alert">{error}</p>}
-      {!data ? (
-        !error && <p>正在读取用量…</p>
-      ) : (
-        <div className={'layout' + (selected ? ' detail-open' : '')}>
-          <article>
-            <section className="metrics">
-              <div>
-                <small>总 Token</small>
-                <strong>{tokens(data.total)}</strong>
-              </div>
-              <div>
-                <small>
-                  API 等值 <i>USD</i>
-                </small>
-                <strong>{amount(data.total)}</strong>
-              </div>
-            </section>
-            {data.total.pending > 0 && <p>{data.total.pending} 笔请求待估算</p>}
-            <section>
-              <h2>按模型汇总</h2>
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>模型</th>
-                      <th>总 Token</th>
-                      <th>API 等值</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.total.children.map((r) => (
-                      <tr
-                        key={r.id}
-                        className={r.id === chosen ? 'selected' : ''}
-                        onClick={() => choose(r.id)}
-                      >
-                        <td>{label(r)}</td>
-                        <td>{tokens(r)}</td>
-                        <td>{amount(r)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {!data.total.requests && (
-                <div className="empty">所选时段暂无请求记录</div>
-              )}
-            </section>
-            <section>
-              <h2>项目与会话</h2>
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>项目 / 会话 / 模型</th>
-                      <th>总 Token</th>
-                      <th>缓存命中率</th>
-                      <th>API 等值</th>
-                    </tr>
-                  </thead>
-                  <tbody>{data.projects.map((p) => tree(p, 0))}</tbody>
-                </table>
-              </div>
-            </section>
-          </article>
-          {selected && (
-            <aside>
-              <div className="aside-title">
-                <h2>费用明细</h2>
-                <button
-                  aria-label="关闭费用明细"
-                  onClick={() => choose(undefined)}
-                >
-                  ×
-                </button>
-              </div>
-              <h3>{selected.name}</h3>
-              <p>
-                {selected.requests} 笔模型请求 · {tokens(selected)} Token
-              </p>
-              <table>
-                <thead>
-                  <tr>
-                    <th>类别</th>
-                    <th>Token</th>
-                    <th>单价¹</th>
-                    <th>USD</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selected.details.map((l, i) => (
-                    <Fragment key={i}>
-                      {selected.details[i - 1]?.basis !== l.basis && (
-                        <tr>
-                          <th colSpan={4} className="basis">
-                            {l.basis}
-                          </th>
-                        </tr>
-                      )}
+      {!report && !error && <p>正在读取用量…</p>}
+      <div role="tabpanel" id="panel-statistics" aria-labelledby="tab-statistics" hidden={view !== 'statistics'}>
+        {report && (
+          <div className={'layout' + (selected ? ' detail-open' : '')}>
+            <article>
+              <UsageMetrics row={report.total} />
+              {report.total.pending > 0 && <p>{report.total.pending} 笔请求待估算</p>}
+              <section>
+                <h2>按模型汇总</h2>
+                <div className="scroll">
+                  <table>
+                    <thead>
                       <tr>
-                        <td>{l.category}</td>
-                        <td>{formatTokens(l.tokens)}</td>
-                        <td>{l.rate === null ? '—' : money(l.rate, 6)}</td>
-                        <td>{l.usd === null ? '待估算' : money(l.usd)}</td>
+                        <th>模型</th>
+                        <th>总 Token</th>
+                        <th>API 等值</th>
                       </tr>
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-              <div className="subtotal">
-                <span>API 等值</span>
-                <b>{amount(selected)}</b>
-              </div>
-              {selected.pending > 0 && <p>{selected.pending} 笔请求待估算</p>}
-              <footer>¹ 每百万 Token 的美元单价</footer>
-            </aside>
-          )}
-        </div>
-      )}
+                    </thead>
+                    <tbody>
+                      {report.total.children.map((r) => (
+                        <tr
+                          key={r.id}
+                          className={r.id === chosen ? 'selected' : ''}
+                          onClick={() => choose(r.id)}
+                        >
+                          <td>{label(r)}</td>
+                          <td>{tokens(r)}</td>
+                          <td>{amount(r)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!report.total.requests && (
+                  <div className="empty">所选时段暂无请求记录</div>
+                )}
+              </section>
+              <section>
+                <h2>项目与会话</h2>
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>项目 / 会话 / 模型</th>
+                        <th>总 Token</th>
+                        <th>缓存命中率</th>
+                        <th>API 等值</th>
+                      </tr>
+                    </thead>
+                    <tbody>{report.projects.map((p) => tree(p, 0))}</tbody>
+                  </table>
+                </div>
+              </section>
+            </article>
+            {selected && (
+              <CostDetails row={selected} onClose={() => choose(undefined)}>
+                {selectedSession && (
+                  <button className="session-link" onClick={() => {
+                    chooseSession(selectedSession.id)
+                    setView('sessions')
+                    document.getElementById('tab-sessions')!.focus()
+                  }}>
+                    查看会话详情
+                  </button>
+                )}
+              </CostDetails>
+            )}
+          </div>
+        )}
+      </div>
+      <div role="tabpanel" id="panel-sessions" aria-labelledby="tab-sessions" hidden={view !== 'sessions'}>
+        {view === 'sessions' && data && (
+          sessionId ? <SessionDetails key={sessionId} thread={sessionId} range={data.range} />
+            : <div className="empty">所选时段暂无请求记录</div>
+        )}
+      </div>
     </main>
   )
 }

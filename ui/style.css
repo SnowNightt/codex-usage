@@ -21,6 +21,31 @@ main {
   max-width: 1600px;
   margin: auto;
   padding: clamp(18px, 3vw, 48px);
+  padding-top: 12px;
+}
+.usage-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.usage-tabs button {
+  padding: 8px 14px;
+  margin-bottom: -1px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.usage-tabs button:hover {
+  background: var(--tint);
+}
+.usage-tabs button[aria-selected='true'] {
+  color: var(--blue);
+  border-bottom-color: var(--blue);
 }
 header,
 .aside-title,
@@ -37,6 +62,24 @@ header,
 header {
   gap: 16px;
   margin-bottom: 28px;
+}
+.range-picker {
+  margin-left: auto;
+}
+.session-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.session-picker select {
+  min-width: 0;
+  max-width: 52ch;
+  color: var(--ink);
+  text-overflow: ellipsis;
 }
 h1,
 h2,
@@ -136,6 +179,43 @@ footer {
 .scroll {
   overflow: auto;
 }
+.turn {
+  margin-top: 8px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.turn summary {
+  padding: 12px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.turn summary:hover {
+  background: var(--tint);
+}
+.turn summary:focus-visible {
+  outline-offset: -2px;
+}
+.turn time {
+  font-variant-numeric: tabular-nums;
+}
+.turn-name time {
+  margin-left: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.turn-usage {
+  display: block;
+  margin: 5px 0 0 16px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.turn-requests {
+  overflow: auto;
+  border-radius: 0 0 7px 7px;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -204,9 +284,21 @@ aside {
   font-size: 20px;
   padding: 1px 8px;
 }
+.session-link {
+  margin-bottom: 12px;
+  color: var(--blue);
+  font-size: 14px;
+}
 aside {
   align-self: start;
   overflow: auto;
+}
+@media (min-width: 1051px) {
+  .session-layout aside {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100dvh - 24px);
+  }
 }
 .subtotal {
   padding-top: 12px;

@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { OpenAIUiToolMetadata } from '@openai/mcp-extensions'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
-import { report } from './report.ts'
+import { report, sessionReport } from './report.ts'
 
 const server = new McpServer({ name: 'codex-usage', version: '0.1.0' })
 const uri = 'ui://codex-usage/global.html'
@@ -36,16 +36,30 @@ server.registerTool(
   async () => ({ content: [] }),
 )
 const appOnly = { ui: { visibility: ['app'] } }
+const range = { from: z.number().int(), to: z.number().int() }
 server.registerTool(
   'usage_report',
   {
     title: '查询用量',
-    inputSchema: { from: z.number().int(), to: z.number().int() },
+    inputSchema: range,
     annotations: { readOnlyHint: true },
     _meta: appOnly,
   },
   async ({ from, to }) => ({
     structuredContent: await report(from, to),
+    content: [],
+  }),
+)
+server.registerTool(
+  'session_usage',
+  {
+    title: '查询会话用量',
+    inputSchema: { thread: z.string(), ...range },
+    annotations: { readOnlyHint: true },
+    _meta: appOnly,
+  },
+  async ({ thread, from, to }) => ({
+    structuredContent: await sessionReport(thread, from, to),
     content: [],
   }),
 )
