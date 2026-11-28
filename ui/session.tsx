@@ -1,7 +1,8 @@
 import { useLayoutEffect, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { SessionProject } from '../server/projects.ts'
-import type { ActionSummary, ContentKind, SessionTimeline, TimelineStep } from '../server/timeline.ts'
+import type { ActionDetail, ActionSummary, ContentKind, SessionTimeline, TimelineStep } from '../server/timeline.ts'
 import { call } from './client.ts'
+import { ToolDefinitionDetail } from './tool-definition.tsx'
 
 export type SessionSelection = { id: string; name: string; x: number; y: number }
 
@@ -20,6 +21,7 @@ const categories = {
   tool: '命令与工具调用',
   result: '工具结果',
   assistant: '助手回复',
+  toolDefinition: '工具定义',
   context: '其他上下文',
 } satisfies Record<ContentKind, string>
 const modes = [
@@ -97,13 +99,13 @@ function TokenChart({ estimate }: { estimate: TimelineStep[Mode] }) {
 
 function ActionRow({ action, id, snapshot }: { action: ActionSummary; id: number; snapshot: string }) {
   const [open, setOpen] = useState(false)
-  const [bodyText, setBodyText] = useState<{ detail: string } | { error: string }>()
+  const [bodyText, setBodyText] = useState<ActionDetail | { error: string }>()
   const { kind, title, preview, expandable, time } = action
   useEffect(() => {
     if (!open || bodyText) return
     let mounted = true
     call('session_action', { snapshot, action: id }).then(
-      (result) => { if (mounted) setBodyText(result.structuredContent as { detail: string }) },
+      (result) => { if (mounted) setBodyText(result.structuredContent as ActionDetail) },
       (reason: unknown) => { if (mounted) setBodyText({ error: String(reason) }) },
     )
     return () => { mounted = false }
@@ -123,7 +125,8 @@ function ActionRow({ action, id, snapshot }: { action: ActionSummary; id: number
     <details className="action-row" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{body}</summary>
       {open && (!bodyText ? <p>正在读取…</p> : 'error' in bodyText
-        ? <p role="alert">{bodyText.error}</p> : <pre>{bodyText.detail}</pre>)}
+        ? <p role="alert">{bodyText.error}</p> : 'definitions' in bodyText
+          ? <ToolDefinitionDetail definitions={bodyText.definitions} /> : <pre>{bodyText.detail}</pre>)}
     </details>
   )
 }

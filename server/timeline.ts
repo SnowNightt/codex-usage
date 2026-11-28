@@ -1,14 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import { readSessionLines, usageReader, type RequestUsage } from './rollout.ts'
 
-export type ContentKind = 'user' | 'skill' | 'tool' | 'result' | 'assistant' | 'context'
+export type ContentKind = 'user' | 'skill' | 'tool' | 'result' | 'assistant' | 'toolDefinition' | 'context'
+type ToolParameter = {
+  type?: string | string[]
+  description?: string
+  items?: { type?: string }
+}
+export type Tool = { name: string; description: string } & (
+  | { type: 'function'; parameters: { properties?: Record<string, ToolParameter>; required?: string[] } }
+  | { type: 'custom'; format: { type: 'text' } | { type: 'grammar'; syntax: string; definition: string } }
+)
+export type ToolDefinition = Tool | { type: 'namespace'; name: string; description: string; tools: Tool[] }
+export type ActionDetail = { detail: string } | { definitions: ToolDefinition[] }
 type Action = {
   kind: ContentKind | 'file'
   title: string
   detail: string
+  definitions?: ToolDefinition[]
   time: number
 }
-export type ActionSummary = Omit<Action, 'detail'> & { preview: string; expandable: boolean }
+export type ActionSummary = Omit<Action, 'detail' | 'definitions'> & { preview: string; expandable: boolean }
 type Estimate = Partial<Record<ContentKind, number>>
 export type TimelineStep = {
   time: number
@@ -48,7 +60,7 @@ type ToolOutput = {
 }
 type ResponseItem = Message | ToolCall | ToolOutput
   | { type: 'reasoning' }
-  | { type: 'additional_tools'; tools: unknown }
+  | { type: 'additional_tools'; tools: ToolDefinition[] }
   | { type: 'web_search_call'; action: unknown }
 type FileChange =
   | { type: 'add' | 'delete'; content: string }
@@ -114,6 +126,9 @@ function messageEvents(item: Message, time: number): ActionEvent[] {
       const title = skill?.[1] ?? detail.match(/^name:\s*(.+)$/m)?.[1] ?? 'Skill'
       return [{ type: 'input', action: { kind: 'skill', title, detail, time } }]
     }
+    if (source === 'tools.deferred_namespaces') {
+      return [{ type: 'input', action: { kind: 'toolDefinition', title: '延迟加载的工具', detail, time } }]
+    }
     const contextual = !source && /^\s*(?:<environment_context>|# AGENTS\.md\b)/.test(detail)
     const user = item.role === 'user' && !contextual && (!source || source === 'unknown' || source.startsWith('user.'))
     return [{ type: 'input', action: { kind: user ? 'user' : 'context', title: '', detail, time } }]
@@ -138,7 +153,9 @@ function responseEvents(item: ResponseItem, time: number): ActionEvent[] {
         action: { kind: 'result', title: item.name ?? '', detail: text(item.output), time },
       }]
     case 'additional_tools':
-      return [{ type: 'input', action: { kind: 'context', title: '工具定义', detail: text(item.tools), time } }]
+      return [{ type: 'input', action: {
+        kind: 'toolDefinition', title: '可用工具', detail: text(item.tools), definitions: item.tools, time,
+      } }]
     case 'web_search_call':
       return [{ type: 'output', action: { kind: 'tool', title: '网页搜索', detail: text(item.action), time } }]
     default:
@@ -462,16 +479,17 @@ export async function openTimeline(thread: string) {
   return {
     ...timeline,
     snapshot,
-    items: items.map(({ detail, ...item }): ActionSummary => ({
-      ...item,
+    items: items.map(({ kind, title, time, detail }): ActionSummary => ({
+      kind, title, time,
       preview: detail.trimStart().slice(0, 160).split('\n', 1)[0],
       expandable: detail.length > 0,
     })),
   }
 }
 
-export function readTimelineAction(snapshot: string, action: number) {
-  return { detail: snapshots.get(snapshot)![action].detail }
+export function readTimelineAction(snapshot: string, action: number): ActionDetail {
+  const { detail, definitions } = snapshots.get(snapshot)![action]
+  return definitions ? { definitions } : { detail }
 }
 
 export function closeTimeline(snapshot: string) {

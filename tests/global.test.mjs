@@ -70,6 +70,16 @@ test(
       }, at)
     }
     const skill = '<skill>\n<name>cover-check</name>\n读取封面尺寸与缓存。\n</skill>'
+    const coverTools = [
+      {
+        type: 'function', name: 'check_cover', description: '**检查封面尺寸**，读取 `PNG` 图片。', strict: true,
+        parameters: {
+          type: 'object', properties: { path: { type: 'string', description: '封面文件路径' } },
+          required: ['path'], additionalProperties: false,
+        },
+      },
+      { type: 'function', name: 'list_covers', description: '列出封面', parameters: { type: 'object', properties: {} } },
+    ]
     const result = 'cover.png 加载成功\n原图尺寸 320 × 180'
     const diff = '@@ -1 +1 @@\n-cache = false\n+cache = true'
     const callAt = now - 1600
@@ -91,6 +101,9 @@ test(
       record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
       message('user', '验证修复结果', now - 1900),
       message('user', skill, now - 1800),
+      record('response_item', { type: 'additional_tools', tools: [
+        { type: 'namespace', name: 'library', description: '管理封面', tools: coverTools },
+      ] }, now - 1700),
       record('response_item', { type: 'function_call', name: 'exec_command', call_id: 'cover-test', arguments: '{"cmd":"npm test -- cover"}' }, callAt),
       response(a, 'turn-2', 'resp-2', 1_003_000, 1000, 200, usageAt),
       record('event_msg', { type: 'item_completed', turn_id: 'turn-2', completed_at_ms: resultAt - 10, item: {
@@ -232,6 +245,21 @@ test(
     const round = dialog.locator('section.timeline-turn').filter({ hasText: /第 3 轮/ })
     const firstStep = round.locator('section.timeline-step').filter({ hasText: /第 1 步/ })
     const secondStep = round.locator('section.timeline-step').filter({ hasText: /第 2 步/ })
+    await firstStep.getByText('可用工具', { exact: true }).click()
+    const toolDetail = firstStep.getByRole('tablist', { name: '工具定义格式' }).locator('..')
+    const markdownTools = dialog.getByRole('tabpanel', { name: 'Markdown' })
+    await markdownTools.locator('strong').getByText('检查封面尺寸', { exact: true }).waitFor()
+    assert.match(await markdownTools.innerText(), /检查封面尺寸[\s\S]+参数[\s\S]+path[\s\S]+string[\s\S]+必填[\s\S]+封面文件路径/)
+    await toolDetail.screenshot({ path: 'test-results/session-tool-definition-markdown.png' })
+    const rawTab = dialog.getByRole('tab', { name: '原文', exact: true })
+    await rawTab.click()
+    const rawTools = dialog.getByRole('tabpanel', { name: '原文', exact: true })
+    await rawTools.getByRole('heading', { name: 'list_covers' }).waitFor()
+    assert.deepEqual((await rawTools.locator('pre').allTextContents()).map((text) => JSON.parse(text)), coverTools)
+    await toolDetail.screenshot({ path: 'test-results/session-tool-definition-raw.png' })
+    await rawTab.press('ArrowLeft')
+    await markdownTools.getByText('封面文件路径', { exact: true }).waitFor()
+    await firstStep.getByText('可用工具', { exact: true }).click()
     await firstStep.getByText(/exec_command · cover.png 加载成功/).click()
     assert.equal(await firstStep.locator('.token-legend').getByText('工具结果', { exact: true }).count(), 0)
     await firstStep.getByText(result, { exact: true }).waitFor()

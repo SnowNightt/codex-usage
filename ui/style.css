@@ -447,6 +447,7 @@ aside .basis {
 .category-tool { --category: #bd781a; }
 .category-result { --category: #14897e; }
 .category-assistant { --category: #c45675; }
+.category-toolDefinition { --category: #347f57; }
 .category-context { --category: #7b8799; }
 .token-legend {
   display: grid;
@@ -541,6 +542,63 @@ aside .basis {
 }
 .action-row p {
   margin: 0 4px 8px 18px;
+}
+.tool-definition-detail {
+  margin: 0 4px 8px 18px;
+}
+.tool-definition-tabs {
+  margin-bottom: 0;
+}
+.tool-definition-panel {
+  max-height: 430px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 12px 10px;
+  line-height: 1.5;
+}
+.tool-definition-panel h4,
+.tool-definition-panel h5 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.tool-definition-panel h4 {
+  color: var(--blue);
+}
+.tool-definition-group > .tool-definition-entry {
+  margin-left: 10px;
+}
+.tool-definition-panel > section + section,
+.tool-definition-entry + .tool-definition-entry {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.tool-definition-panel p {
+  margin: 4px 0 8px;
+}
+.tool-definition-panel pre {
+  margin: 6px 0 0;
+  max-height: none;
+}
+.tool-parameters-label {
+  margin: 10px 0 4px;
+  font-weight: 600;
+}
+.tool-parameters {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.tool-parameters dt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tool-parameters dt span {
+  color: var(--muted);
+}
+.tool-parameters dd {
+  margin: 0;
 }
 @media (max-width: 700px) {
   .token-legend {
