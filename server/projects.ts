@@ -79,5 +79,5 @@ export async function sessionProjects(from: number, to: number) {
     }
   }
   for (const project of groups.values()) project.sessions.sort((a, b) => b.latest - a.latest)
-  return { projects: [...groups.values()] }
+  return { projects: [...groups.values()].filter((project) => project.sessions.length > 0) }
 }

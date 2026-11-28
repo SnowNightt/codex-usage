@@ -305,22 +305,16 @@ aside .basis {
 .session-projects > li + li {
   border-top: 1px solid var(--border);
 }
-.session-projects summary,
-.project-name {
+.session-projects summary {
   padding: 12px 16px;
   font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-.session-projects summary {
   cursor: pointer;
 }
 .session-projects summary:hover,
 .session-row:hover {
   background: var(--tint);
-}
-.project-name {
-  padding-inline-start: 30px;
 }
 .session-row {
   width: 100%;

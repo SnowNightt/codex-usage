@@ -47,21 +47,19 @@ export function SessionProjects({ projects, onSelect }: {
     <ul className="session-projects">
       {projects.map((project) => (
         <li key={project.id}>
-          {project.sessions.length ? (
-            <details open>
-              <summary>{project.name}</summary>
-              <ul>
-                {project.sessions.map((session) => (
-                  <li key={session.id}>
-                    <button className="session-row" onClick={(event) => onSelect(sessionSelection(session.id, session.name, event))}>
-                      <span>{session.name}</span>
-                      <time dateTime={new Date(session.latest).toISOString()}>{dateTime.format(session.latest)}</time>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : <div className="project-name">{project.name}</div>}
+          <details open>
+            <summary>{project.name}</summary>
+            <ul>
+              {project.sessions.map((session) => (
+                <li key={session.id}>
+                  <button className="session-row" onClick={(event) => onSelect(sessionSelection(session.id, session.name, event))}>
+                    <span>{session.name}</span>
+                    <time dateTime={new Date(session.latest).toISOString()}>{dateTime.format(session.latest)}</time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
         </li>
       ))}
     </ul>
