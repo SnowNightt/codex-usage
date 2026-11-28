@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -9,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from '@playwright/test'
 
 test(
-  '切换用量页签，筛选会话并查看费用、缓存命中率和自动刷新',
+  '浏览用量统计与会话，筛选活动并查看逐步用量和操作',
   { timeout: 120000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'codex-usage-check-'))
@@ -24,9 +25,11 @@ test(
     const a = '019ad438-aa00-7000-8000-000000000001'
     const b = '019ad438-aa00-7000-8000-000000000002'
     const c = '019ad438-aa00-7000-8000-000000000003'
+    const d = '019ad438-aa00-7000-8000-000000000004'
     const active = join(sessions, `rollout-2027-04-29T23-59-59-${a}.jsonl`)
     const archived = join(archive, `rollout-2027-04-20T12-00-00-${b}.jsonl.zst`)
     const legacy = join(archive, `rollout-2027-04-16T11-59-59-${c}.jsonl.zst`)
+    const draft = join(sessions, `rollout-2027-04-29T23-59-59-${d}.jsonl`)
     const now = Date.parse('2027-04-30T12:00:00+08:00')
     const old = Date.parse('2027-04-20T12:00:00+08:00')
     const previousEvening = Date.parse('2027-04-29T23:59:59+08:00')
@@ -60,17 +63,42 @@ test(
         info: { total_token_usage: usage, last_token_usage: usage },
       }, at)
     }
+    function message(role, text, at) {
+      return record('response_item', {
+        type: 'message', role,
+        content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }],
+      }, at)
+    }
+    const skill = '<skill>\n<name>cover-check</name>\n读取封面尺寸与缓存。\n</skill>'
+    const result = 'cover.png 加载成功\n原图尺寸 320 × 180'
+    const diff = '@@ -1 +1 @@\n-cache = false\n+cache = true'
+    const callAt = now - 1600
+    const usageAt = now - 1500
+    const resultAt = now - 1300
     const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100, previousEvening)
     writeFileSync(active, [
-      record('session_meta', { id: a, cwd: join(dir, '阅读器') }, previousEvening),
+      record('session_meta', { id: a, cwd: join(dir, '阅读器') }, old),
+      record('turn_context', { turn_id: 'historic-turn', model: 'gpt-6.2-sol' }, old),
+      message('user', '初次讨论封面的需求', old + 1000),
+      message('assistant', '先确认封面格式。', old + 2000),
       record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }, previousEvening),
       record('turn_context', { turn_id: 'turn-1', model: 'gpt-6.2-sol' }, previousEvening),
+      message('user', '请修复封面加载', previousEvening),
       sol,
       sol,
       record('event_msg', { type: 'token_count', info: { total_token_usage: { total_tokens: 1100 } } }),
       record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: null } }),
       record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
-      response(a, 'turn-2', 'resp-2', 1_003_000, 1000, 200),
+      message('user', '验证修复结果', now - 1900),
+      message('user', skill, now - 1800),
+      record('response_item', { type: 'function_call', name: 'exec_command', call_id: 'cover-test', arguments: '{"cmd":"npm test -- cover"}' }, callAt),
+      response(a, 'turn-2', 'resp-2', 1_003_000, 1000, 200, usageAt),
+      record('event_msg', { type: 'item_completed', turn_id: 'turn-2', completed_at_ms: resultAt - 10, item: {
+        type: 'FileChange', changes: { 'src/cover.ts': { type: 'update', unified_diff: diff, move_path: null } },
+      } }, resultAt - 10),
+      record('response_item', { type: 'function_call_output', call_id: 'cover-test', output: result }, resultAt),
+      message('assistant', '封面已通过验证。', now - 1200),
+      record('event_msg', { type: 'task_complete', turn_id: 'turn-2' }, now - 1100),
     ].join(''))
     writeFileSync(archived, zstdCompressSync([
       record('session_meta', { id: b, cwd: join(dir, '书库') }, old),
@@ -86,7 +114,12 @@ test(
       tokenCount(5800, 500, 200, twoWeekStart),
       tokenCount(5800, 500, 200, twoWeekStart + 1000),
     ].join('')))
-    for (const [file, time] of [[active, now - 2000], [archived, old], [legacy, twoWeekStart + 1000]]) {
+    writeFileSync(draft, [
+      record('session_meta', { id: d, cwd: join(dir, '草稿') }, old),
+      record('turn_context', { turn_id: 'draft-turn', model: 'gpt-6.2-sol' }),
+      message('user', '草稿只有消息记录', now - 1500),
+    ].join(''))
+    for (const [file, time] of [[active, now - 1100], [archived, old], [legacy, twoWeekStart + 1000], [draft, now - 1500]]) {
       const modified = new Date(time)
       utimesSync(file, modified, modified)
     }
@@ -94,7 +127,13 @@ test(
       { id: a, thread_name: '修复封面加载' },
       { id: b, thread_name: '更新目录' },
       { id: c, thread_name: '初版需求' },
+      { id: d, thread_name: '仅记录消息的会话' },
     ].map((entry) => JSON.stringify(entry) + '\n').join(''))
+
+    execFileSync(process.execPath, ['--input-type=module', '-e', [
+      "import { withCodex } from './server/codex.ts'",
+      "await withCodex((rpc) => rpc('project/create', { name: '空项目', roots: [], idempotencyKey: 'empty-test-project' }))",
+    ].join('\n')], { env })
 
     const client = new Client({ name: 'acceptance', version: '1' })
     await client.connect(
@@ -134,7 +173,7 @@ test(
         contentType: 'text/html',
         body: route.request().url().endsWith('/app')
           ? resource.contents[0].text
-          : `<iframe title="usage" src="/app" style="width:100vw;height:95vh"></iframe><script>window.addEventListener('message',async e=>{
+          : `<body style="margin:0"><iframe title="usage" src="/app" style="width:100%;height:100vh;border:0"></iframe><script>window.addEventListener('message',async e=>{
       const m=e.data;if(!m.id && m.id!==0)return;
       const result=m.method==='ui/initialize'?{protocolVersion:m.params.protocolVersion,hostInfo:{name:'test',version:'1'},hostCapabilities:{serverTools:{}},hostContext:{}}:await window.invoke(m.params);
       e.source.postMessage({jsonrpc:'2.0',id:m.id,result},e.origin)
@@ -160,6 +199,11 @@ test(
     const detail = ui.locator('aside')
     await detail.getByRole('row', { name: '未命中输入 0.8K $2.00 $0.00', exact: true }).waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-details.png' })
+    const session = ui.getByRole('tabpanel', { name: '会话详情' })
+    await sessionTab.click()
+    await session.getByText('书库', { exact: true }).waitFor()
+    assert.equal(await session.getByRole('button', { name: /更新目录/ }).count(), 0)
+    await stats.click()
     await range.selectOption({ label: '过去30天' })
     await ui.getByText('1.016M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 书库' }).click()
@@ -169,28 +213,66 @@ test(
     await page.screenshot({ path: 'test-results/usage-jsonl-history.png' })
 
     await sessionTab.click()
-    const session = ui.getByRole('tabpanel', { name: '会话详情' })
-    const sessionPicker = ui.getByRole('combobox', { name: '会话', exact: true })
-    assert.equal(await sessionPicker.locator('option:checked').textContent(), '修复封面加载')
     assert.equal(await range.locator('option:checked').textContent(), '过去30天')
-    await session.getByText('2 轮 · 2 笔模型请求', { exact: true }).waitFor()
-    await session.locator('summary').filter({ hasText: '第 1 轮' }).click()
-    await session.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%/ }).click()
-    await session.getByRole('row', { name: '未命中输入 0.8K $2.00 $0.00', exact: true }).waitFor()
-    await page.screenshot({ path: 'test-results/usage-session-details.png' })
-    await session.getByRole('button', { name: '关闭费用明细' }).click()
+    await session.getByRole('button', { name: /更新目录/ }).waitFor()
+    await range.selectOption({ label: '过去24小时' })
+    await session.getByText('书库', { exact: true }).waitFor()
+    await session.getByText('空项目', { exact: true }).waitFor()
+    assert.equal(await session.getByRole('button', { name: /更新目录/ }).count(), 0)
+    await session.getByRole('button', { name: /仅记录消息的会话/ }).click()
+    await ui.getByRole('dialog').getByText('草稿只有消息记录', { exact: true }).waitFor()
+    await ui.getByRole('button', { name: '关闭会话详情' }).click()
+    await page.screenshot({ path: 'test-results/session-projects.png' })
+    await session.getByRole('button', { name: /修复封面加载/ }).click()
+    const dialog = ui.getByRole('dialog', { name: '修复封面加载的时间线' })
+    assert.equal(await dialog.getByRole('tab', { name: '全量' }).getAttribute('aria-selected'), 'true')
+    await dialog.getByText('初次讨论封面的需求', { exact: true }).waitFor()
+    await dialog.getByText('1.1K', { exact: true }).waitFor()
+    const round = dialog.locator('section.timeline-turn').filter({ hasText: /第 3 轮/ })
+    const firstStep = round.locator('section.timeline-step').filter({ hasText: /第 1 步/ })
+    const secondStep = round.locator('section.timeline-step').filter({ hasText: /第 2 步/ })
+    await firstStep.getByText(/exec_command · cover.png 加载成功/).click()
+    assert.equal(await firstStep.locator('.token-legend').getByText('工具结果', { exact: true }).count(), 0)
+    await firstStep.getByText(result, { exact: true }).waitFor()
+    await firstStep.getByText('src/cover.ts', { exact: true }).click()
+    await firstStep.getByText(diff, { exact: true }).waitFor()
+    await firstStep.getByText('cover-check', { exact: true }).click()
+    await firstStep.getByText(skill, { exact: true }).waitFor()
+    await firstStep.getByText('exec_command', { exact: true }).click()
+    await firstStep.getByText('{"cmd":"npm test -- cover"}', { exact: true }).waitFor()
+    await page.screenshot({ path: 'test-results/session-timeline-actions.png' })
+    await firstStep.getByText('exec_command', { exact: true }).click()
+    await firstStep.getByText('cover-check', { exact: true }).click()
+    await firstStep.getByText('src/cover.ts', { exact: true }).click()
+    await firstStep.getByText(/exec_command · cover.png 加载成功/).click()
+    await secondStep.getByText('本步读取的输入', { exact: true }).click()
+    await secondStep.getByText(/exec_command · cover.png 加载成功/).waitFor()
+    assert.equal(await secondStep.getByText('未记录', { exact: true }).count(), 2)
+    await secondStep.getByText('历史上下文', { exact: true }).click()
+    await secondStep.getByText('初次讨论封面的需求', { exact: true }).waitFor()
+    await secondStep.getByText('历史上下文', { exact: true }).click()
+    const fullEstimate = await secondStep.locator('figcaption').textContent()
+    await secondStep.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: 'test-results/session-timeline-full.png' })
+    await dialog.getByRole('tab', { name: '增量' }).click()
+    assert.notEqual(await secondStep.locator('figcaption').textContent(), fullEstimate)
+    assert.equal(await secondStep.getByText('历史上下文', { exact: true }).count(), 0)
+    await secondStep.getByText('12 · 66.7%', { exact: true }).waitFor()
+    await secondStep.getByText('6 · 33.3%', { exact: true }).waitFor()
     await page.setViewportSize({ width: 390, height: 844 })
-    await session.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%/ }).click()
-    await page.screenshot({ path: 'test-results/usage-session-mobile.png' })
+    await secondStep.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: 'test-results/session-timeline-mobile.png' })
     await page.setViewportSize({ width: 1440, height: 1000 })
-    await sessionPicker.selectOption({ label: '更新目录' })
-    await session.getByRole('strong').filter({ hasText: /^4\.45K$/ }).waitFor()
-    await sessionPicker.selectOption({ label: '修复封面加载' })
-    await session.getByText('2 轮 · 2 笔模型请求', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: '关闭会话详情' }).click()
+    await range.selectOption({ label: '过去30天' })
     await stats.click()
     await ui.getByRole('button', { name: '更新目录', exact: true }).waitFor()
+    await ui.getByRole('button', { name: '更新目录', exact: true }).click()
     await detail.getByRole('button', { name: '查看会话详情' }).click()
-    await session.getByRole('strong').filter({ hasText: /^4\.45K$/ }).waitFor()
+    const archiveDialog = ui.getByRole('dialog', { name: '更新目录的时间线' })
+    await archiveDialog.getByText('4.45K', { exact: true }).waitFor()
+    assert.equal(await archiveDialog.getByText(/估算/).count(), 0)
+    await archiveDialog.getByRole('button', { name: '关闭会话详情' }).click()
     await stats.click()
 
     await range.selectOption({ label: '过去24小时' })

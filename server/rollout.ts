@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { compose } from 'node:stream'
+import { pipeline } from 'node:stream'
 import { createZstdDecompress } from 'node:zlib'
 
 export type RequestUsage = {
@@ -14,6 +14,7 @@ export type RequestUsage = {
   input: number | null
   cached: number | null
   output: number | null
+  total: number | null
   writes: number | null
   tier: string | null
 }
@@ -22,6 +23,7 @@ type TokenCounts = {
   input_tokens?: number
   cached_input_tokens?: number
   output_tokens?: number
+  total_tokens?: number
   cache_write_input_tokens?: number
 }
 type RolloutLine =
@@ -63,12 +65,31 @@ type Rollout = {
   lastTokenTotal: number | null
   lastDetailed: { turn: string; usage: TokenCounts } | null
   requests: RequestUsage[]
+  activity: number[]
 }
 
 const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
 const files = new Map<string, Rollout>()
 
-function addUsage(
+function emptyRollout(created: number): Rollout {
+  return {
+    offset: 0,
+    size: 0,
+    modified: 0,
+    created,
+    cwd: '',
+    thread: '',
+    turn: null,
+    models: new Map(),
+    tiers: new Map(),
+    lastTokenTotal: null,
+    lastDetailed: null,
+    requests: [],
+    activity: [],
+  }
+}
+
+function requestUsage(
   rollout: Rollout,
   timestamp: string,
   thread: string,
@@ -76,7 +97,7 @@ function addUsage(
   response: string,
   usage: TokenCounts,
 ) {
-  rollout.requests.push({
+  return {
     time: Date.parse(timestamp),
     thread,
     turn,
@@ -86,12 +107,13 @@ function addUsage(
     input: usage.input_tokens ?? null,
     cached: usage.cached_input_tokens ?? null,
     output: usage.output_tokens ?? null,
+    total: usage.total_tokens ?? null,
     writes: usage.cache_write_input_tokens ?? null,
     tier: rollout.tiers.get(thread) ?? null,
-  })
+  } satisfies RequestUsage
 }
 
-function readRecord(line: string, rollout: Rollout) {
+function readRecord(line: string, rollout: Rollout): RequestUsage | undefined {
   if (
     !line.includes('"token_usage_record"') &&
     !line.includes('"token_count"') &&
@@ -133,7 +155,7 @@ function readRecord(line: string, rollout: Rollout) {
           detailed.usage.output_tokens === usage.output_tokens &&
           detailed.usage.cache_write_input_tokens === usage.cache_write_input_tokens
         ) break
-        addUsage(
+        return requestUsage(
           rollout,
           record.timestamp,
           rollout.thread,
@@ -146,14 +168,18 @@ function readRecord(line: string, rollout: Rollout) {
     case 'token_usage_record': {
       const { thread_id, turn_id, response_id, usage } = record.payload
       rollout.lastDetailed = { turn: turn_id, usage }
-      addUsage(rollout, record.timestamp, thread_id, turn_id, response_id, usage)
-      break
+      return requestUsage(rollout, record.timestamp, thread_id, turn_id, response_id, usage)
     }
   }
 }
 
-async function scan(from: number) {
-  const paths = new Set(globSync(
+export function usageReader() {
+  const rollout = emptyRollout(0)
+  return (line: string) => readRecord(line, rollout)
+}
+
+function rolloutPaths() {
+  return globSync(
     [
       'sessions/**/rollout-*.jsonl',
       'sessions/**/rollout-*.jsonl.zst',
@@ -161,49 +187,79 @@ async function scan(from: number) {
       'archived_sessions/**/rollout-*.jsonl.zst',
     ],
     { cwd: home },
-  ))
+  )
+}
+
+async function* rolloutLines(file: string, start: number, end?: number) {
+  const source = createReadStream(join(home, file), { start, end })
+  const decompressor = file.endsWith('.zst') ? createZstdDecompress() : undefined
+  if (decompressor) pipeline(source, decompressor, () => {})
+  const stream = (decompressor ?? source).setEncoding('utf8')
+  let tail = ''
+  for await (const chunk of stream) {
+    const lines = (tail + chunk).split('\n')
+    tail = lines.pop()!
+    yield* lines
+  }
+}
+
+type HistoryBase = { thread_id: string; end_ordinal_exclusive: number }
+type SessionMeta = { type: 'session_meta'; payload: { history_base?: HistoryBase } }
+
+export async function* readSessionLines(thread: string) {
+  const paths = rolloutPaths()
+  async function* read(id: string, limit: number): AsyncGenerator<string> {
+    const candidates = paths.filter((file) => file.endsWith(`-${id}.jsonl`) || file.endsWith(`-${id}.jsonl.zst`))
+    const file = candidates.find((file) => file.startsWith('sessions')) ?? candidates[0]
+    if (!file) return
+    let ordinal = 0
+    for await (const line of rolloutLines(file, 0)) {
+      if (ordinal === limit) break
+      if (ordinal++ === 0) {
+        const meta = JSON.parse(line) as SessionMeta
+        const base = meta.type === 'session_meta' && meta.payload.history_base
+        if (base) yield* read(base.thread_id, base.end_ordinal_exclusive)
+      }
+      yield line
+    }
+  }
+  yield* read(thread, Infinity)
+}
+
+async function scan(from: number, inventory: boolean) {
+  const paths = new Set(rolloutPaths())
   for (const file of files.keys()) {
     if (!paths.has(file)) files.delete(file)
   }
   for (const file of paths) {
     const path = join(home, file)
     const info = statSync(path, { throwIfNoEntry: false })
-    if (!info || info.mtimeMs < from) continue
+    if (!info) continue
     const previous = files.get(file)
+    if (info.mtimeMs < from) {
+      if (inventory && previous?.created !== info.birthtimeMs) {
+        const rollout = emptyRollout(info.birthtimeMs)
+        for await (const line of rolloutLines(file, 0)) {
+          readRecord(line, rollout)
+          break
+        }
+        files.set(file, rollout)
+      }
+      continue
+    }
     if (previous?.size === info.size && previous.modified === info.mtimeMs) continue
     const compressed = file.endsWith('.zst')
     const rollout: Rollout =
       !compressed && previous && previous.created === info.birthtimeMs && previous.size < info.size
         ? previous
-        : {
-            offset: 0,
-            size: 0,
-            modified: 0,
-            created: info.birthtimeMs,
-            cwd: '',
-            thread: '',
-            turn: null,
-            models: new Map(),
-            tiers: new Map(),
-            lastTokenTotal: null,
-            lastDetailed: null,
-            requests: [],
-          }
+        : emptyRollout(info.birthtimeMs)
     if (rollout.offset < info.size) {
-      const source = createReadStream(path, {
-        start: rollout.offset,
-        end: info.size - 1,
-      })
-      const stream = (compressed ? compose(source, createZstdDecompress()) : source)
-        .setEncoding('utf8')
-      let tail = ''
-      for await (const chunk of stream) {
-        const lines = (tail + chunk).split('\n')
-        tail = lines.pop()!
-        for (const line of lines) {
-          readRecord(line, rollout)
-          rollout.offset += Buffer.byteLength(line) + 1
-        }
+      for await (const line of rolloutLines(file, rollout.offset, info.size - 1)) {
+        const usage = readRecord(line, rollout)
+        if (usage) rollout.requests.push(usage)
+        const timestamp = line.match(/"timestamp"\s*:\s*"([^"]+)"/)
+        if (timestamp) rollout.activity.push(Date.parse(timestamp[1]))
+        rollout.offset += Buffer.byteLength(line) + 1
       }
     }
     rollout.size = info.size
@@ -212,16 +268,19 @@ async function scan(from: number) {
   }
 }
 
-let scanning: { from: number; done: Promise<void> } | undefined
-export async function readUsage(from: number, to: number, thread?: string) {
-  while (scanning && scanning.from > from) await scanning.done
-  scanning ??= { from, done: scan(from).finally(() => { scanning = undefined }) }
+let scanning: { from: number; inventory: boolean; done: Promise<void> } | undefined
+async function scanRollouts(from: number, inventory: boolean) {
+  while (scanning && (scanning.from > from || (inventory && !scanning.inventory))) await scanning.done
+  scanning ??= { from, inventory, done: scan(from, inventory).finally(() => { scanning = undefined }) }
   await scanning.done
+}
+
+export async function readUsage(from: number, to: number) {
+  await scanRollouts(from, false)
   const seen = new Set<string>()
   const requests: RequestUsage[] = []
   for (const file of files.values()) {
     for (const request of file.requests) {
-      if (thread !== undefined && request.thread !== thread) continue
       const id = JSON.stringify([request.thread, request.response])
       if (seen.has(id)) continue
       seen.add(id)
@@ -229,6 +288,22 @@ export async function readUsage(from: number, to: number, thread?: string) {
     }
   }
   return requests
+}
+
+export async function readSessionActivity(from: number, to: number) {
+  await scanRollouts(from, true)
+  const sessions = new Map<string, { id: string; cwd: string; latest: number | null }>()
+  for (const { thread, cwd, activity } of files.values()) {
+    if (!thread) continue
+    const session = sessions.get(thread) ?? { id: thread, cwd, latest: null }
+    for (const time of activity) {
+      if (time >= from && time < to && (session.latest === null || time > session.latest)) {
+        session.latest = time
+      }
+    }
+    sessions.set(thread, session)
+  }
+  return [...sessions.values()]
 }
 
 export function readThreadNames() {

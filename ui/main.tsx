@@ -1,8 +1,9 @@
 import { useEffect, useState, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
+import type { SessionProject } from '../server/projects.ts'
 import type { Report, Row } from '../server/report.ts'
 import { call } from './client.ts'
-import { SessionDetails, SessionPicker, type Range } from './session.tsx'
+import { SessionDialog, SessionProjects, sessionSelection, type SessionSelection } from './session.tsx'
 import { amount, CostDetails, hitRate, tokens, UsageMetrics } from './usage.tsx'
 import './style.css'
 
@@ -14,9 +15,10 @@ type View = typeof tabs[number]['id']
 
 function Dashboard() {
   const [days, setDays] = useState(7)
-  const [data, setData] = useState<{ report: Report; range: Range }>()
+  const [report, setReport] = useState<Report>()
+  const [projects, setProjects] = useState<SessionProject[]>()
   const [view, setView] = useState<View>('statistics')
-  const [thread, chooseSession] = useState<string>()
+  const [session, chooseSession] = useState<SessionSelection>()
   const [chosen, choose] = useState<string>()
   const [open, expand] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -27,9 +29,10 @@ function Dashboard() {
       const now = Date.now()
       const range = { from: now - days * 24 * 60 * 60 * 1000, to: now + 1 }
       try {
-        const res = await call('usage_report', range)
+        const res = await call(view === 'statistics' ? 'usage_report' : 'session_projects', range)
         if (mounted) {
-          setData({ report: res.structuredContent as Report, range })
+          if (view === 'statistics') setReport(res.structuredContent as Report)
+          else setProjects((res.structuredContent as { projects: SessionProject[] }).projects)
           setError('')
         }
       } catch (e) {
@@ -42,9 +45,7 @@ function Dashboard() {
       mounted = false
       clearTimeout(timer)
     }
-  }, [days])
-  const report = data?.report
-  const sessionId = report?.sessions.find((session) => session.id === thread)?.id ?? report?.sessions[0]?.id
+  }, [days, view])
   const selected =
     report &&
     [
@@ -56,10 +57,6 @@ function Dashboard() {
       ]),
     ].find((r) => r.id === chosen)
   const selectedSession = report?.sessions.find((session) => session.rowId === chosen)
-  function selectView(next: View) {
-    if (next === 'sessions') chooseSession(sessionId)
-    setView(next)
-  }
   function label(r: Row) {
     return (
       <button className="name" onClick={() => choose(r.id)}>
@@ -119,7 +116,7 @@ function Dashboard() {
           default: return
         }
         event.preventDefault()
-        selectView(next)
+        setView(next)
         document.getElementById(`tab-${next}`)!.focus()
       }}>
         {tabs.map((tab) => (
@@ -131,23 +128,22 @@ function Dashboard() {
             aria-selected={view === tab.id}
             aria-controls={`panel-${tab.id}`}
             tabIndex={view === tab.id ? 0 : -1}
-            onClick={() => selectView(tab.id)}
+            onClick={() => setView(tab.id)}
           >
             {tab.label}
           </button>
         ))}
       </div>
       <header>
-        {view === 'statistics' ? <h1>用量统计</h1> : sessionId && report && (
-          <SessionPicker sessions={report.sessions} value={sessionId} onChange={chooseSession} />
-        )}
+        {view === 'statistics' && <h1>用量统计</h1>}
         <select
           className="range-picker"
           aria-label="时间范围"
           value={days}
           onChange={(e) => {
             setDays(Number(e.target.value))
-            setData(undefined)
+            setReport(undefined)
+            setProjects(undefined)
             choose(undefined)
           }}
         >
@@ -158,7 +154,7 @@ function Dashboard() {
         </select>
       </header>
       {error && <p role="alert">{error}</p>}
-      {!report && !error && <p>正在读取用量…</p>}
+      {!(view === 'statistics' ? report : projects) && !error && <p>正在读取{view === 'statistics' ? '用量' : '项目'}…</p>}
       <div role="tabpanel" id="panel-statistics" aria-labelledby="tab-statistics" hidden={view !== 'statistics'}>
         {report && (
           <div className={'layout' + (selected ? ' detail-open' : '')}>
@@ -215,8 +211,8 @@ function Dashboard() {
             {selected && (
               <CostDetails row={selected} onClose={() => choose(undefined)}>
                 {selectedSession && (
-                  <button className="session-link" onClick={() => {
-                    chooseSession(selectedSession.id)
+                  <button className="session-link" onClick={(event) => {
+                    chooseSession(sessionSelection(selectedSession.id, selectedSession.name, event))
                     setView('sessions')
                     document.getElementById('tab-sessions')!.focus()
                   }}>
@@ -229,11 +225,9 @@ function Dashboard() {
         )}
       </div>
       <div role="tabpanel" id="panel-sessions" aria-labelledby="tab-sessions" hidden={view !== 'sessions'}>
-        {view === 'sessions' && data && (
-          sessionId ? <SessionDetails key={sessionId} thread={sessionId} range={data.range} />
-            : <div className="empty">所选时段暂无请求记录</div>
-        )}
+        {projects && <SessionProjects projects={projects} onSelect={chooseSession} />}
       </div>
+      {session && <SessionDialog key={session.id} session={session} onClose={() => chooseSession(undefined)} />}
     </main>
   )
 }

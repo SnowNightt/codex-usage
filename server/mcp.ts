@@ -3,7 +3,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { OpenAIUiToolMetadata } from '@openai/mcp-extensions'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
-import { report, sessionReport } from './report.ts'
+import { report } from './report.ts'
+import { sessionProjects } from './projects.ts'
+import { closeTimeline, openTimeline, readTimelineAction } from './timeline.ts'
 
 const server = new McpServer({ name: 'codex-usage', version: '0.1.0' })
 const uri = 'ui://codex-usage/global.html'
@@ -51,16 +53,55 @@ server.registerTool(
   }),
 )
 server.registerTool(
-  'session_usage',
+  'session_projects',
   {
-    title: '查询会话用量',
-    inputSchema: { thread: z.string(), ...range },
+    title: '查询项目与会话',
+    inputSchema: range,
     annotations: { readOnlyHint: true },
     _meta: appOnly,
   },
-  async ({ thread, from, to }) => ({
-    structuredContent: await sessionReport(thread, from, to),
+  async ({ from, to }) => ({
+    structuredContent: await sessionProjects(from, to),
     content: [],
   }),
+)
+server.registerTool(
+  'session_usage',
+  {
+    title: '查询会话时间线',
+    inputSchema: { thread: z.string() },
+    annotations: { readOnlyHint: true },
+    _meta: appOnly,
+  },
+  async ({ thread }) => ({
+    structuredContent: await openTimeline(thread),
+    content: [],
+  }),
+)
+server.registerTool(
+  'session_action',
+  {
+    title: '读取会话操作',
+    inputSchema: { snapshot: z.string(), action: z.number().int().nonnegative() },
+    annotations: { readOnlyHint: true },
+    _meta: appOnly,
+  },
+  async ({ snapshot, action }) => ({
+    structuredContent: readTimelineAction(snapshot, action),
+    content: [],
+  }),
+)
+server.registerTool(
+  'session_close',
+  {
+    title: '关闭会话时间线',
+    inputSchema: { snapshot: z.string() },
+    annotations: { readOnlyHint: true },
+    _meta: appOnly,
+  },
+  async ({ snapshot }) => {
+    closeTimeline(snapshot)
+    return { content: [] }
+  },
 )
 await server.connect(new StdioServerTransport())

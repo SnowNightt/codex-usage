@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Session, SessionReport } from '../server/report.ts'
+import { useLayoutEffect, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import type { SessionProject } from '../server/projects.ts'
+import type { ActionSummary, ContentKind, SessionTimeline, TimelineStep } from '../server/timeline.ts'
 import { call } from './client.ts'
-import { amount, CostDetails, hitRate, tokens, UsageMetrics } from './usage.tsx'
 
-export type Range = { from: number; to: number }
+export type SessionSelection = { id: string; name: string; x: number; y: number }
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -11,114 +11,249 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
 const clock = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit',
 })
+const tokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
+const exactTokens = new Intl.NumberFormat('zh-CN')
+const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
+const categories = {
+  user: '用户消息',
+  skill: 'Skill 注入',
+  tool: '命令与工具调用',
+  result: '工具结果',
+  assistant: '助手回复',
+  context: '其他上下文',
+} satisfies Record<ContentKind, string>
+const modes = [
+  { id: 'incremental', label: '增量' },
+  { id: 'full', label: '全量' },
+] as const
+type Mode = typeof modes[number]['id']
 
-export function SessionPicker({ sessions, value, onChange }: {
-  sessions: Session[]
-  value: string
-  onChange: (value: string) => void
-}) {
-  const projects = new Map<string, Session[]>()
-  for (const session of sessions) {
-    const project = projects.get(session.projectId)
-    if (project) project.push(session)
-    else projects.set(session.projectId, [session])
+export function sessionSelection(id: string, name: string, event: MouseEvent<HTMLButtonElement>): SessionSelection {
+  const box = event.currentTarget.getBoundingClientRect()
+  return {
+    id,
+    name,
+    x: event.detail ? event.clientX : box.left + box.width / 2,
+    y: event.detail ? event.clientY : box.top + box.height / 2,
   }
+}
+
+export function SessionProjects({ projects, onSelect }: {
+  projects: SessionProject[]
+  onSelect: (session: SessionSelection) => void
+}) {
+  if (!projects.length) return <p className="empty">暂无项目</p>
   return (
-    <label className="session-picker">
-      会话
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
-        {[...projects].map(([id, group]) => (
-          <optgroup key={id} label={group[0].project}>
-            {group.map((session) => (
-              <option key={session.id} value={session.id}>{session.name}</option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-    </label>
+    <ul className="session-projects">
+      {projects.map((project) => (
+        <li key={project.id}>
+          {project.sessions.length ? (
+            <details open>
+              <summary>{project.name}</summary>
+              <ul>
+                {project.sessions.map((session) => (
+                  <li key={session.id}>
+                    <button className="session-row" onClick={(event) => onSelect(sessionSelection(session.id, session.name, event))}>
+                      <span>{session.name}</span>
+                      <time dateTime={new Date(session.latest).toISOString()}>{dateTime.format(session.latest)}</time>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : <div className="project-name">{project.name}</div>}
+        </li>
+      ))}
+    </ul>
   )
 }
 
-export function SessionDetails({ thread, range }: { thread: string; range: Range }) {
-  const [data, setData] = useState<SessionReport>()
+function TokenChart({ estimate }: { estimate: TimelineStep[Mode] }) {
+  const parts = (Object.keys(categories) as ContentKind[]).flatMap((kind) => {
+    const count = estimate[kind]
+    return count ? [{ kind, count, label: categories[kind] }] : []
+  })
+  const total = parts.reduce((sum, part) => sum + part.count, 0)
+  if (!total) return null
+  return (
+    <figure className="token-chart">
+      <figcaption>估算 <b title={exactTokens.format(total)}>{tokens.format(total)}</b> Token</figcaption>
+      <div className="token-bar" aria-hidden="true">
+        {parts.map(({ kind, count, label }) => (
+          <span key={kind} className={'category-' + kind}
+            style={{ flexGrow: count }} title={label + ' ' + tokens.format(count) + ' · ' + percent.format(count / total)} />
+        ))}
+      </div>
+      <ul className="token-legend">
+        {parts.map(({ kind, count, label }) => (
+          <li key={kind}>
+            <span className={'swatch category-' + kind} />
+            <span>{label}</span>
+            <span className="legend-value">{tokens.format(count)} · {percent.format(count / total)}</span>
+          </li>
+        ))}
+      </ul>
+    </figure>
+  )
+}
+
+function ActionRow({ action, id, snapshot }: { action: ActionSummary; id: number; snapshot: string }) {
+  const [open, setOpen] = useState(false)
+  const [bodyText, setBodyText] = useState<{ detail: string } | { error: string }>()
+  const { kind, title, preview, expandable, time } = action
+  useEffect(() => {
+    if (!open || bodyText) return
+    let mounted = true
+    call('session_action', { snapshot, action: id }).then(
+      (result) => { if (mounted) setBodyText(result.structuredContent as { detail: string }) },
+      (reason: unknown) => { if (mounted) setBodyText({ error: String(reason) }) },
+    )
+    return () => { mounted = false }
+  }, [open, bodyText, snapshot, id])
+
+  const label = kind === 'file' ? '文件修改' : kind === 'skill' ? 'Skill' : categories[kind]
+  const summary = title && kind === 'result' && preview ? title + ' · ' + preview : title || preview
+  const body = (
+    <span className="action-body">
+      <span className={'action-label category-' + kind}>{label}</span>
+      <span className="action-title" title={summary}>{summary}</span>
+      <time dateTime={new Date(time).toISOString()}>{clock.format(time)}</time>
+    </span>
+  )
+  if (!expandable) return <div className="action-row plain-action">{body}</div>
+  return (
+    <details className="action-row" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{body}</summary>
+      {open && (!bodyText ? <p>正在读取…</p> : 'error' in bodyText
+        ? <p role="alert">{bodyText.error}</p> : <pre>{bodyText.detail}</pre>)}
+    </details>
+  )
+}
+
+function ActionRows({ ids, data }: { ids: number[]; data: SessionTimeline }) {
+  return ids.map((id) => <ActionRow key={id} id={id} action={data.items[id]} snapshot={data.snapshot} />)
+}
+
+function ActionGroup({ label, children }: { label: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="action-group" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{label}</summary>
+      {open && children()}
+    </details>
+  )
+}
+
+function Timeline({ data, mode }: { data: SessionTimeline; mode: Mode }) {
+  if (!data.turns.length) return <p className="empty">暂无可读取的会话记录</p>
+  return data.turns.map((turn, index) => (
+    <section className="timeline-turn" key={index}>
+      <h2>第 {index + 1} 轮 {turn.time > 0 && <time>{dateTime.format(turn.time)}</time>}</h2>
+      {turn.steps.map((step, number) => (
+        <section className="timeline-step" key={number}>
+          <h3>
+            <span>第 {number + 1} 步</span>
+            <span className="step-meta">
+              {step.model && <span>{step.model}</span>}
+              {step.time > 0 && <time dateTime={new Date(step.time).toISOString()}>{clock.format(step.time)}</time>}
+            </span>
+          </h3>
+          <TokenChart estimate={step[mode]} />
+          <dl className="step-usage">
+            <div><dt>实际总 Token</dt><dd title={step.total === null ? undefined : exactTokens.format(step.total)}>
+              {step.total === null ? '未记录' : tokens.format(step.total)}
+            </dd></div>
+            <div><dt>缓存命中率</dt><dd>{step.hit === null ? '未记录' : percent.format(step.hit)}</dd></div>
+          </dl>
+          {mode === 'full' && step.history[1] > step.history[0] && (
+            <ActionGroup label="历史上下文">
+              {() => <ActionRows ids={data.history.slice(...step.history)} data={data} />}
+            </ActionGroup>
+          )}
+          <ActionRows ids={step.actions} data={data} />
+          {step.read.length > 0 && (
+            <ActionGroup label="本步读取的输入">
+              {() => <ActionRows ids={step.read} data={data} />}
+            </ActionGroup>
+          )}
+        </section>
+      ))}
+      <ActionRows ids={turn.actions} data={data} />
+    </section>
+  ))
+}
+
+export function SessionDialog({ session, onClose }: { session: SessionSelection; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [mode, setMode] = useState<Mode>('full')
+  const [data, setData] = useState<SessionTimeline>()
   const [error, setError] = useState('')
-  const [chosen, choose] = useState<string>()
-  const costDetails = useRef<HTMLElement>(null)
+
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    const box = element.getBoundingClientRect()
+    element.style.transformOrigin = (session.x - box.left) + 'px ' + (session.y - box.top) + 'px'
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      element.animate(
+        [{ transform: 'scale(.04)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }],
+        { duration: 220, easing: 'cubic-bezier(.2,.75,.25,1)' },
+      )
+    }
+  }, [session])
 
   useEffect(() => {
     let mounted = true
-    async function refresh() {
-      try {
-        const result = await call('session_usage', { thread, ...range })
-        if (mounted) {
-          setData(result.structuredContent as SessionReport)
-          setError('')
-        }
-      } catch (e) {
-        if (mounted) setError(String(e))
-      }
+    let snapshot: string | undefined
+    const release = (id: string) => { void call('session_close', { snapshot: id }).catch(console.error) }
+    call('session_usage', { thread: session.id }).then(
+      (result) => {
+        const timeline = result.structuredContent as SessionTimeline
+        snapshot = timeline.snapshot
+        if (mounted) setData(timeline)
+        else release(snapshot)
+      },
+      (reason: unknown) => { if (mounted) setError(String(reason)) },
+    )
+    return () => {
+      mounted = false
+      if (snapshot) release(snapshot)
     }
-    void refresh()
-    return () => { mounted = false }
-  }, [thread, range])
-  useEffect(() => {
-    costDetails.current?.scrollIntoView({ block: 'nearest' })
-  }, [chosen])
+  }, [session.id])
 
-  if (!data) return error ? <p role="alert">{error}</p> : <p>正在读取会话…</p>
-  const selected = data.turns.flatMap((turn) => turn.requests).find((row) => row.id === chosen)
   return (
-    <>
-      {error && <p role="alert">{error}</p>}
-      <div className={'layout session-layout' + (selected ? ' detail-open' : '')}>
-        <article>
-          <UsageMetrics row={data.total} />
-          <h2>轮次记录</h2>
-          <p>{data.turns.filter((turn) => turn.number !== null).length} 轮 · {data.total.requests} 笔模型请求</p>
-          {data.turns.map((turn) => (
-            <details className="turn" key={turn.usage.id}>
-              <summary>
-                <span className="turn-name">
-                  <b>{turn.number === null ? '轮次未上报' : `第 ${turn.number} 轮`}</b>
-                  <time dateTime={new Date(turn.time).toISOString()}>{dateTime.format(turn.time)}</time>
-                </span>
-                <span className="turn-usage">
-                  {turn.models.join('、')} · {tokens(turn.usage)} Token · {amount(turn.usage)}
-                </span>
-              </summary>
-              <div className="turn-requests">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>模型请求</th>
-                      <th>时间</th>
-                      <th>总 Token</th>
-                      <th>缓存命中率</th>
-                      <th>API 等值</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {turn.requests.map((row) => (
-                      <tr key={row.id} className={row.id === chosen ? 'selected' : ''} onClick={() => choose(row.id)}>
-                        <td><button className="name" onClick={() => choose(row.id)}>{row.name}</button></td>
-                        <td><time dateTime={new Date(row.time).toISOString()}>{clock.format(row.time)}</time></td>
-                        <td>{tokens(row)}</td>
-                        <td>{hitRate(row)}</td>
-                        <td>{amount(row)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
+    <dialog className="session-dialog" ref={dialog} onClose={onClose} aria-label={session.name + '的时间线'}>
+      <div className="dialog-header">
+        <div className="usage-tabs timeline-tabs" role="tablist" aria-label="Token 估算口径" onKeyDown={(event) => {
+          let next: Mode
+          switch (event.key) {
+            case 'Home': next = 'incremental'; break
+            case 'End': next = 'full'; break
+            case 'ArrowLeft':
+            case 'ArrowRight': next = mode === 'full' ? 'incremental' : 'full'; break
+            default: return
+          }
+          event.preventDefault()
+          setMode(next)
+          document.getElementById('mode-' + next)!.focus()
+        }}>
+          {modes.map(({ id, label }) => (
+            <button key={id} id={'mode-' + id} type="button" role="tab"
+              aria-controls={'timeline-' + id} aria-selected={mode === id} tabIndex={mode === id ? 0 : -1}
+              onClick={() => setMode(id)}>{label}</button>
           ))}
-        </article>
-        {selected && (
-          <CostDetails row={selected} onClose={() => choose(undefined)} ref={costDetails}>
-            <p>缓存命中率 {hitRate(selected)}</p>
-          </CostDetails>
-        )}
+        </div>
+        <button className="dialog-close" aria-label="关闭会话详情" onClick={() => dialog.current!.close()}>×</button>
       </div>
-    </>
+      <div className="dialog-content">
+        {modes.map(({ id }) => (
+          <div key={id} role="tabpanel" id={'timeline-' + id} aria-labelledby={'mode-' + id} hidden={mode !== id}>
+            {mode === id && (error ? <p role="alert">{error}</p> : data
+              ? <Timeline data={data} mode={id} />
+              : <p>正在读取会话…</p>)}
+          </div>
+        ))}
+      </div>
+    </dialog>
   )
 }
