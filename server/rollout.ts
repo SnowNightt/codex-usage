@@ -1,7 +1,9 @@
-import { createReadStream, existsSync, globSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, globSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { pipeline } from 'node:stream'
+import { deserialize, serialize } from 'node:v8'
 import { createZstdDecompress } from 'node:zlib'
 
 export type RequestUsage = {
@@ -70,6 +72,21 @@ type Rollout = {
 
 const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
 const files = new Map<string, Rollout>()
+
+function openRolloutIndex() {
+  const directory = join(home, 'codex-usage')
+  mkdirSync(directory, { recursive: true })
+  const db = new DatabaseSync(join(directory, 'rollouts-v1.sqlite'), { timeout: 5000 })
+  db.exec('CREATE TABLE IF NOT EXISTS rollouts (path TEXT PRIMARY KEY, state BLOB NOT NULL)')
+  return {
+    paths: db.prepare('SELECT path FROM rollouts'),
+    load: db.prepare('SELECT state FROM rollouts WHERE path = ?'),
+    save: db.prepare('INSERT OR REPLACE INTO rollouts (path, state) VALUES (?, ?)'),
+    remove: db.prepare('DELETE FROM rollouts WHERE path = ?'),
+  }
+}
+
+let rolloutIndex: ReturnType<typeof openRolloutIndex> | undefined
 
 function emptyRollout(created: number): Rollout {
   return {
@@ -228,26 +245,41 @@ export async function* readSessionLines(thread: string) {
 
 async function scan(from: number, inventory: boolean) {
   const paths = new Set(rolloutPaths())
+  const index = rolloutIndex ??= openRolloutIndex()
   for (const file of files.keys()) {
     if (!paths.has(file)) files.delete(file)
+  }
+  for (const { path } of index.paths.all() as { path: string }[]) {
+    if (!paths.has(path)) index.remove.run(path)
+  }
+  function remember(file: string, rollout: Rollout) {
+    index.save.run(file, serialize(rollout))
+    files.set(file, rollout)
   }
   for (const file of paths) {
     const path = join(home, file)
     const info = statSync(path, { throwIfNoEntry: false })
-    if (!info) continue
-    const previous = files.get(file)
+    if (!info || (info.mtimeMs < from && !inventory)) continue
+    let previous = files.get(file)
+    if (!previous) {
+      const entry = index.load.get(file) as { state: Uint8Array } | undefined
+      if (entry) {
+        previous = deserialize(entry.state) as Rollout
+        files.set(file, previous)
+      }
+    }
     if (info.mtimeMs < from) {
-      if (inventory && previous?.created !== info.birthtimeMs) {
+      if (previous?.created !== info.birthtimeMs) {
         const rollout = emptyRollout(info.birthtimeMs)
         for await (const line of rolloutLines(file, 0)) {
           readRecord(line, rollout)
           break
         }
-        files.set(file, rollout)
+        remember(file, rollout)
       }
       continue
     }
-    if (previous?.size === info.size && previous.modified === info.mtimeMs) continue
+    if (previous?.created === info.birthtimeMs && previous.size === info.size && previous.modified === info.mtimeMs) continue
     const compressed = file.endsWith('.zst')
     const rollout: Rollout =
       !compressed && previous && previous.created === info.birthtimeMs && previous.size < info.size
@@ -264,7 +296,7 @@ async function scan(from: number, inventory: boolean) {
     }
     rollout.size = info.size
     rollout.modified = info.mtimeMs
-    files.set(file, rollout)
+    remember(file, rollout)
   }
 }
 

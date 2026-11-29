@@ -150,14 +150,16 @@ test(
       "await withCodex((rpc) => rpc('project/create', { name: '空项目', roots: [], idempotencyKey: 'empty-test-project' }))",
     ].join('\n')], { env })
 
-    const client = new Client({ name: 'acceptance', version: '1' })
-    await client.connect(
-      new StdioClientTransport({
+    async function connectClient() {
+      const client = new Client({ name: 'acceptance', version: '1' })
+      await client.connect(new StdioClientTransport({
         command: process.execPath,
         args: [resolve('server/mcp.ts')],
         env,
-      }),
-    )
+      }))
+      return client
+    }
+    let client = await connectClient()
     t.after(() => client.close())
 
     async function tool(name, args) {
@@ -325,6 +327,15 @@ test(
     utimesSync(active, new Date(now), new Date(now))
     await ui.getByText('1.034M', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })
+
+    await client.close()
+    appendFileSync(active, response(a, 'turn-2', 'resp-4', 7000, 100, 100, now))
+    utimesSync(active, new Date(now + 1), new Date(now + 1))
+    client = await connectClient()
+    await tool(entry.name, {})
+    await page.reload()
+    await ui.getByText('1.015M', { exact: true }).first().waitFor()
+    await page.screenshot({ path: 'test-results/usage-jsonl-restart.png' })
     assert.deepEqual(errors, [])
   },
 )
