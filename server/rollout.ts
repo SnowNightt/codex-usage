@@ -21,6 +21,9 @@ export type RequestUsage = {
   tier: string | null
 }
 
+type TurnTiming = { time: number; elapsedMs: number }
+type ModelTurn = TurnTiming & { thread: string; cwd: string; model: string }
+
 type TokenCounts = {
   input_tokens?: number
   cached_input_tokens?: number
@@ -47,6 +50,12 @@ type RolloutLine =
               last_token_usage?: TokenCounts
             } | null
           }
+        | {
+            type: 'task_complete'
+            turn_id: string
+            duration_ms?: number | null
+            time_to_first_token_ms?: number | null
+          }
     }
   | {
       type: 'token_usage_record'
@@ -67,6 +76,7 @@ type Rollout = {
   lastTokenTotal: number | null
   lastDetailed: { turn: string; usage: TokenCounts } | null
   requests: RequestUsage[]
+  completedTurns: Map<string, TurnTiming>
   activity: number[]
 }
 
@@ -76,7 +86,7 @@ const files = new Map<string, Rollout>()
 function openRolloutIndex() {
   const directory = join(home, 'codex-usage')
   mkdirSync(directory, { recursive: true })
-  const db = new DatabaseSync(join(directory, 'rollouts-v1.sqlite'), { timeout: 5000 })
+  const db = new DatabaseSync(join(directory, 'rollouts-v2.sqlite'), { timeout: 5000 })
   db.exec('CREATE TABLE IF NOT EXISTS rollouts (path TEXT PRIMARY KEY, state BLOB NOT NULL)')
   return {
     paths: db.prepare('SELECT path FROM rollouts'),
@@ -102,6 +112,7 @@ function emptyRollout(created: number): Rollout {
     lastTokenTotal: null,
     lastDetailed: null,
     requests: [],
+    completedTurns: new Map(),
     activity: [],
   }
 }
@@ -136,6 +147,7 @@ function readRecord(line: string, rollout: Rollout): RequestUsage | undefined {
     !line.includes('"token_count"') &&
     !line.includes('"turn_context"') &&
     !line.includes('"thread_settings_applied"') &&
+    !line.includes('"task_complete"') &&
     !line.includes('"session_meta"')
   ) return
   const record = JSON.parse(line) as RolloutLine
@@ -151,6 +163,15 @@ function readRecord(line: string, rollout: Rollout): RequestUsage | undefined {
       break
     }
     case 'event_msg':
+      if (record.payload.type === 'task_complete') {
+        const { turn_id, duration_ms, time_to_first_token_ms } = record.payload
+        if (duration_ms != null && time_to_first_token_ms != null && duration_ms > time_to_first_token_ms) {
+          rollout.completedTurns.set(turn_id, {
+            time: Date.parse(record.timestamp),
+            elapsedMs: duration_ms - time_to_first_token_ms,
+          })
+        }
+      }
       if (record.payload.type === 'thread_settings_applied') {
         const { thread_id, thread_settings } = record.payload
         rollout.tiers.set(thread_id, thread_settings.service_tier ?? null)
@@ -311,15 +332,31 @@ export async function readUsage(from: number, to: number) {
   await scanRollouts(from, false)
   const seen = new Set<string>()
   const requests: RequestUsage[] = []
+  const turnsByThread = new Map<string, Map<string, ModelTurn>>()
+  for (const { thread, cwd, models, completedTurns } of files.values()) {
+    for (const [id, timing] of completedTurns) {
+      const model = models.get(id)
+      if (!model || timing.time < from || timing.time >= to) continue
+      if (!turnsByThread.has(thread)) turnsByThread.set(thread, new Map())
+      turnsByThread.get(thread)!.set(id, { ...timing, thread, cwd, model })
+    }
+  }
+  const outputByTurn = new Map<ModelTurn, number | null>()
   for (const file of files.values()) {
     for (const request of file.requests) {
       const id = JSON.stringify([request.thread, request.response])
       if (seen.has(id)) continue
       seen.add(id)
       if (request.time >= from && request.time < to) requests.push(request)
+      const turn = request.turn === null ? undefined : turnsByThread.get(request.thread)?.get(request.turn)
+      if (turn) {
+        const output = outputByTurn.get(turn)
+        outputByTurn.set(turn, output === null || request.output === null ? null : (output ?? 0) + request.output)
+      }
     }
   }
-  return requests
+  const turns = [...outputByTurn].flatMap(([turn, output]) => output === null ? [] : [{ ...turn, output }])
+  return { requests, turns }
 }
 
 export async function readSessionActivity(from: number, to: number) {

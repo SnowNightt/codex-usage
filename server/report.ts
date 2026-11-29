@@ -27,6 +27,7 @@ export type UsageSummary = {
 export type Row = UsageSummary & {
   id: string
   name: string
+  tps: number | null
   details: Line[]
   children: Row[]
 }
@@ -49,7 +50,13 @@ type UsageBucket = {
   incompleteCache: boolean
   lines: Map<string, Omit<Line, 'usd'> & { picos: bigint }>
 }
-type Bucket = UsageBucket & { id: string; name: string; children: Map<string, Bucket> }
+type Bucket = UsageBucket & {
+  id: string
+  name: string
+  tpsOutput: number
+  tpsElapsedMs: number
+  children: Map<string, Bucket>
+}
 function usageBucket(): UsageBucket {
   return {
     requests: 0,
@@ -64,7 +71,7 @@ function usageBucket(): UsageBucket {
   }
 }
 function bucket(id: string, name: string): Bucket {
-  return { id, name, ...usageBucket(), children: new Map() }
+  return { id, name, ...usageBucket(), tpsOutput: 0, tpsElapsedMs: 0, children: new Map() }
 }
 function child(b: Bucket, key: string, name: string) {
   if (!b.children.has(key))
@@ -158,6 +165,7 @@ function finish(b: Bucket): Row {
     id: b.id,
     name: b.name,
     ...summarize(b),
+    tps: b.tpsElapsedMs > 0 ? b.tpsOutput * 1000 / b.tpsElapsedMs : null,
     details: [...b.lines.values()]
       .sort((a, b) => a.basis.localeCompare(b.basis))
       .map((l) => ({
@@ -173,15 +181,13 @@ function finish(b: Bucket): Row {
   }
 }
 export async function report(from: number, to: number) {
-  const rows = await readUsage(from, to)
+  const { requests, turns } = await readUsage(from, to)
   const names = readThreadNames()
-  const assigned = await resolveProjects([...new Set(rows.map((row) => row.thread))])
+  const assigned = await resolveProjects([...new Set([...requests, ...turns].map((row) => row.thread))])
   const all = bucket('all', '全部模型'),
     projects = bucket('projects', '项目')
   const sessions = new Map<string, Session>()
-  for (const r of rows) {
-    const q = quote(r)
-    const model = r.model ?? '未上报'
+  function sessionBuckets(r: Pick<RequestUsage, 'thread' | 'cwd' | 'time' | 'model'>) {
     const assignment = assigned.get(r.thread)
     const project = child(
       projects,
@@ -199,14 +205,26 @@ export async function report(from: number, to: number) {
         project: project.name,
         latest: r.time,
       })
+    const model = r.model ?? '未上报'
+    return { project, thread, model: child(thread, model, model) }
+  }
+  for (const r of requests) {
+    const q = quote(r)
+    const { project, thread, model } = sessionBuckets(r)
+    const name = r.model ?? '未上报'
     for (const b of [
       all,
-      child(all, model, model),
+      child(all, name, name),
       project,
       thread,
-      child(thread, model, model),
+      model,
     ])
       add(b, r, q)
+  }
+  for (const turn of turns) {
+    const { model } = sessionBuckets(turn)
+    model.tpsOutput += turn.output
+    model.tpsElapsedMs += turn.elapsedMs
   }
   return {
     total: finish(all),
@@ -217,7 +235,7 @@ export async function report(from: number, to: number) {
 export type Report = Awaited<ReturnType<typeof report>>
 
 export async function sessionReport(from: number, to: number) {
-  const [{ projects }, requests] = await Promise.all([
+  const [{ projects }, { requests }] = await Promise.all([
     sessionProjects(from, to),
     readUsage(from, to),
   ])

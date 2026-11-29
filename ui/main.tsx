@@ -97,6 +97,7 @@ function Dashboard() {
           </td>
           <td>{tokens(r)}</td>
           <td>{hitRate(r)}</td>
+          <td>{depth === 2 && (r.tps === null ? '-' : r.tps.toFixed(1))}</td>
           <td>{amount(r)}</td>
         </tr>
         {expanded && r.children.map((c) => tree(c, depth + 1))}
@@ -199,6 +200,7 @@ function Dashboard() {
                         <th>项目 / 会话 / 模型</th>
                         <th>总 Token</th>
                         <th>缓存命中率</th>
+                        <th>TPS</th>
                         <th>API 等值</th>
                       </tr>
                     </thead>

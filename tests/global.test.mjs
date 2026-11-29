@@ -99,6 +99,7 @@ test(
       sol,
       sol,
       record('event_msg', { type: 'token_count', info: { total_token_usage: { total_tokens: 1100 } } }),
+      record('event_msg', { type: 'task_complete', turn_id: 'turn-1', duration_ms: 3000, time_to_first_token_ms: 1000 }, previousEvening + 1000),
       record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: null } }),
       record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
       message('user', '验证修复结果', now - 1900),
@@ -126,15 +127,19 @@ test(
       record('session_meta', { id: c, cwd: join(dir, '旧项目') }, twoWeekStart - 1),
       record('turn_context', { turn_id: 'legacy-turn', model: 'gpt-6.2-sol' }, twoWeekStart - 1),
       response(c, 'legacy-turn', 'before-range', 900, 0, 100, twoWeekStart - 1),
-      tokenCount(5800, 500, 200, twoWeekStart),
-      tokenCount(5800, 500, 200, twoWeekStart + 1000),
+      tokenCount(5000, 500, 150, twoWeekStart),
+      tokenCount(5000, 500, 150, twoWeekStart + 1000),
+      record('event_msg', { type: 'task_complete', turn_id: 'legacy-turn', duration_ms: 6000, time_to_first_token_ms: 2000 }, twoWeekStart + 1200),
+      record('turn_context', { turn_id: 'later-turn', model: 'gpt-6.2-sol' }, twoWeekStart + 1300),
+      response(c, 'later-turn', 'later-response', 800, 0, 50, twoWeekStart + 2000),
+      record('event_msg', { type: 'task_complete', turn_id: 'later-turn', duration_ms: 2600, time_to_first_token_ms: 1600 }, twoWeekStart + 2500),
     ].join('')))
     writeFileSync(draft, [
       record('session_meta', { id: d, cwd: join(dir, '阅读器') }, old),
       record('turn_context', { turn_id: 'draft-turn', model: 'gpt-6.2-sol' }, now - 90000),
       message('user', '草稿只有消息记录', now - 80000),
     ].join(''))
-    for (const [file, time] of [[active, now - 1100], [archived, old], [legacy, twoWeekStart + 1000], [draft, now - 80000]]) {
+    for (const [file, time] of [[active, now - 1100], [archived, old], [legacy, twoWeekStart + 2500], [draft, now - 80000]]) {
       const modified = new Date(time)
       utimesSync(file, modified, modified)
     }
@@ -208,7 +213,14 @@ test(
     await ui.getByText('1 笔请求待估算', { exact: true }).waitFor()
     await ui.getByRole('button', { name: '展开 阅读器' }).click()
     await ui.getByRole('button', { name: '展开 修复封面加载' }).click()
-    await ui.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%.*\$0\.00$/ }).waitFor()
+    const projectTable = ui.getByRole('heading', { name: '项目与会话', exact: true }).locator('..').getByRole('table')
+    await projectTable.getByRole('columnheader', { name: 'TPS', exact: true }).waitFor()
+    await projectTable.getByRole('row', { name: /gpt-6\.2-sol.*1\.1K.*20\.0%.*\$0\.00$/ })
+      .getByRole('cell', { name: '50.0', exact: true }).waitFor()
+    await projectTable.getByRole('row', { name: /gpt-6\.2-astra/ })
+      .getByRole('cell', { name: '-', exact: true }).waitFor()
+    assert.equal(await projectTable.getByRole('row', { name: /修复封面加载/ }).getByRole('cell').nth(3).textContent(), '')
+    await page.screenshot({ path: 'test-results/usage-model-tps.png' })
     await ui
       .getByRole('button', { name: 'gpt-6.2-sol', exact: true })
       .last()
@@ -322,6 +334,9 @@ test(
     await ui.getByText('1.031M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 旧项目' }).click()
     await ui.getByRole('row', { name: /初版需求.*6K.*待估算/ }).waitFor()
+    await projectTable.getByRole('button', { name: '展开 初版需求' }).click()
+    await projectTable.getByRole('row', { name: /gpt-6\.2-sol.*6K/ })
+      .getByRole('cell', { name: '60.0', exact: true }).waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-two-weeks.png' })
     appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, now))
     utimesSync(active, new Date(now), new Date(now))
