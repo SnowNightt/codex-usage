@@ -1,11 +1,22 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+
+const codexExecutable = execFileSync(
+  'powershell.exe',
+  [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    "Join-Path (Get-AppxPackage -Name OpenAI.Codex).InstallLocation 'app\\resources\\codex.exe' -ErrorAction Stop",
+  ],
+  { encoding: 'utf8', windowsHide: true },
+).trim()
 
 export async function withCodex<T>(
   work: (rpc: (method: string, params: object) => Promise<any>) => Promise<T>,
 ): Promise<T> {
   const child = spawn(
-    process.env.CODEX_USAGE_CLI ?? 'codex',
+    codexExecutable,
     ['app-server', '--stdio'],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
   )

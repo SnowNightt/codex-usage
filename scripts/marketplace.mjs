@@ -20,7 +20,7 @@ json('.agents/plugins/marketplace.json', {
 })
 json('plugins/codex-usage/.codex-plugin/plugin.json', {
   name: 'codex-usage',
-  version: '0.1.0',
+  version: '0.1.1',
   description: 'Windows Codex 全局用量汇总',
   mcpServers: './.mcp.json',
   interface: {
@@ -33,7 +33,6 @@ json('plugins/codex-usage/.mcp.json', {
     usage: {
       command: process.execPath,
       args: [resolve('server/mcp.ts')],
-      env: { CODEX_USAGE_CLI: process.env.CODEX_USAGE_CLI ?? 'codex' },
     },
   },
 })

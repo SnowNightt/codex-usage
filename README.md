@@ -4,7 +4,7 @@ Windows Codex 的全局用量面板。可按日期查看模型用量，按项目
 
 ## 本机安装
 
-需要 Windows、Node.js 24.12 或更新的 24.x，以及可从 PowerShell 运行的 `codex.exe`。在本项目目录执行：
+需要 Windows 版 Codex 桌面应用、Node.js 24.12 或更新的 24.x，以及可从 PowerShell 运行的 `codex.exe`。在本项目目录执行：
 
 ```powershell
 npm ci
