@@ -1,8 +1,9 @@
 import { useLayoutEffect, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import type { SessionProject } from '../server/projects.ts'
+import type { SessionReport } from '../server/report.ts'
 import type { ActionDetail, ActionSummary, ContentKind, SessionTimeline, TimelineStep } from '../server/timeline.ts'
 import { call } from './client.ts'
 import { ToolDefinitionDetail } from './tool-definition.tsx'
+import { amount, hitRate, tokens as usageTokens } from './usage.tsx'
 
 export type SessionSelection = { id: string; name: string; x: number; y: number }
 
@@ -30,7 +31,7 @@ const modes = [
 ] as const
 type Mode = typeof modes[number]['id']
 
-export function sessionSelection(id: string, name: string, event: MouseEvent<HTMLButtonElement>): SessionSelection {
+export function sessionSelection(id: string, name: string, event: MouseEvent<HTMLElement>): SessionSelection {
   const box = event.currentTarget.getBoundingClientRect()
   return {
     id,
@@ -41,7 +42,7 @@ export function sessionSelection(id: string, name: string, event: MouseEvent<HTM
 }
 
 export function SessionProjects({ projects, onSelect }: {
-  projects: SessionProject[]
+  projects: SessionReport['projects']
   onSelect: (session: SessionSelection) => void
 }) {
   if (!projects.length) return <p className="empty">暂无项目</p>
@@ -51,16 +52,39 @@ export function SessionProjects({ projects, onSelect }: {
         <li key={project.id}>
           <details open>
             <summary>{project.name}</summary>
-            <ul>
-              {project.sessions.map((session) => (
-                <li key={session.id}>
-                  <button className="session-row" onClick={(event) => onSelect(sessionSelection(session.id, session.name, event))}>
-                    <span>{session.name}</span>
-                    <time dateTime={new Date(session.latest).toISOString()}>{dateTime.format(session.latest)}</time>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <div className="session-table-scroll">
+              <table className="session-table" aria-label={project.name}>
+                <thead>
+                  <tr>
+                    <th scope="col">会话</th>
+                    <th scope="col">Token</th>
+                    <th scope="col">等价 API 价格（USD）</th>
+                    <th scope="col">模型</th>
+                    <th scope="col">最后活动时间</th>
+                    <th scope="col">缓存命中率</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {project.sessions.map(({ id, name, latest, usage, models }) => (
+                    <tr key={id} className="session-row" onClick={(event) => onSelect(sessionSelection(id, name, event))}>
+                      <td><button type="button" className="session-name">{name}</button></td>
+                      <td className={usage && usage.missing < usage.requests ? 'session-token-value' : undefined}>
+                        {usage ? usageTokens(usage) : '未上报'}
+                      </td>
+                      <td className={usage && usage.pending < usage.requests ? 'session-price-value' : undefined}>
+                        {usage ? amount(usage) : '未上报'}
+                      </td>
+                      <td className={models.length > 1 ? 'session-models-multiple' : undefined}
+                        title={models.length > 2 ? models.join('、') : undefined}>
+                        {models.length ? models.slice(0, 2).join('、') : '未上报'}{models.length > 2 && '…'}
+                      </td>
+                      <td><time dateTime={new Date(latest).toISOString()}>{dateTime.format(latest)}</time></td>
+                      <td>{usage ? hitRate(usage) : '未上报'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </details>
         </li>
       ))}

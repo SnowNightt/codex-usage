@@ -3,8 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { OpenAIUiToolMetadata } from '@openai/mcp-extensions'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
-import { report } from './report.ts'
-import { sessionProjects } from './projects.ts'
+import { report, sessionReport } from './report.ts'
 import { closeTimeline, openTimeline, readTimelineAction } from './timeline.ts'
 
 const server = new McpServer({ name: 'codex-usage', version: '0.1.0' })
@@ -61,7 +60,7 @@ server.registerTool(
     _meta: appOnly,
   },
   async ({ from, to }) => ({
-    structuredContent: await sessionProjects(from, to),
+    structuredContent: await sessionReport(from, to),
     content: [],
   }),
 )

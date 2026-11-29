@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, type Ref } from 'react'
-import type { Row } from '../server/report.ts'
+import type { Row, UsageSummary } from '../server/report.ts'
 
 const tokenNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 })
 const money = (n: number, maximumFractionDigits = 2) =>
@@ -17,19 +17,19 @@ function formatTokens(n: number | null) {
     : `${tokenNumber.format(n / 1_000)}K`
 }
 
-export function tokens(row: Row) {
+export function tokens(row: UsageSummary) {
   return row.missing === row.requests && row.missing
     ? '未上报'
     : formatTokens(row.total) + (row.missing ? '（部分未上报）' : '')
 }
 
-export function amount(row: Row) {
+export function amount(row: UsageSummary) {
   return row.pending === row.requests && row.pending
     ? '待估算'
     : money(row.usd) + (row.pending ? ' + 待估算' : '')
 }
 
-export function hitRate(row: Row) {
+export function hitRate(row: UsageSummary) {
   return row.hit === null ? '未上报' : (row.hit * 100).toFixed(1) + '%'
 }
 

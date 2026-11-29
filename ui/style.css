@@ -291,7 +291,6 @@ aside .basis {
 }
 
 .session-projects,
-.session-projects ul,
 .token-legend {
   list-style: none;
   padding: 0;
@@ -299,8 +298,7 @@ aside .basis {
 }
 .session-projects {
   background: var(--paper);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border-block: 1px solid var(--border);
 }
 .session-projects > li + li {
   border-top: 1px solid var(--border);
@@ -313,26 +311,82 @@ aside .basis {
   cursor: pointer;
 }
 .session-projects summary:hover,
-.session-row:hover {
+.session-row:hover,
+.session-row:focus-within {
   background: var(--tint);
 }
+.session-table-scroll {
+  overflow-x: auto;
+}
+.session-table {
+  --session-mono: Consolas, 'Cascadia Mono', 'Microsoft YaHei', monospace;
+  min-width: 900px;
+  table-layout: fixed;
+}
+.session-table th,
+.session-table td {
+  white-space: normal;
+}
+.session-table th {
+  padding: 10px 14px;
+  font: 500 12px/1.5 var(--session-mono);
+  letter-spacing: 0.04em;
+}
+.session-table td {
+  padding: 16px 14px;
+  line-height: 1.5;
+}
+.session-table th:first-child,
+.session-table td:first-child {
+  padding-left: clamp(16px, 3vw, 30px);
+}
+.session-table th:nth-child(2) { width: 7rem; }
+.session-table th:nth-child(3) { width: 10rem; }
+.session-table th:nth-child(4) { width: 24%; }
+.session-table th:nth-child(5) { width: 8.5rem; }
+.session-table th:nth-child(6) { width: 7rem; }
+.session-table :is(th, td):nth-child(4) {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.session-table td:nth-child(4) {
+  font-weight: 600;
+}
+.session-table td:is(:nth-child(2), :nth-child(3), :nth-child(6)),
+.session-row time {
+  font-family: var(--session-mono);
+}
+.session-token-value {
+  font-size: 15px;
+  font-weight: 700;
+}
+.session-price-value {
+  color: light-dark(#875329, #e6aa73);
+  font-size: 15px;
+  font-weight: 600;
+}
 .session-row {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 9px 16px 9px 36px;
+  cursor: pointer;
+}
+.session-name {
+  padding: 0;
   border: 0;
   border-radius: 0;
   text-align: left;
   background: transparent;
-  font-size: 14px;
-}
-.session-row span {
+  font-size: 16px;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
-.session-row time,
+.session-table .session-models-multiple {
+  font-size: 12px;
+  font-weight: 500;
+}
+.session-row time {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
 .timeline-turn time,
 .step-meta,
 .action-row time {

@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import prices from './prices.json' with { type: 'json' }
-import { resolveProjects } from './projects.ts'
+import { resolveProjects, sessionProjects } from './projects.ts'
 import { readThreadNames, readUsage, type RequestUsage } from './rollout.ts'
 
 const categories = [
@@ -16,15 +16,17 @@ type Line = {
   tokens: number | null
   usd: number | null
 }
-export type Row = {
-  id: string
-  name: string
+export type UsageSummary = {
   requests: number
   total: number
   missing: number
   pending: number
   usd: number
   hit: number | null
+}
+export type Row = UsageSummary & {
+  id: string
+  name: string
   details: Line[]
   children: Row[]
 }
@@ -36,9 +38,7 @@ export type Session = {
   project: string
   latest: number
 }
-type Bucket = {
-  id: string
-  name: string
+type UsageBucket = {
   requests: number
   total: number
   missing: number
@@ -48,12 +48,10 @@ type Bucket = {
   input: number
   incompleteCache: boolean
   lines: Map<string, Omit<Line, 'usd'> & { picos: bigint }>
-  children: Map<string, Bucket>
 }
-function bucket(id: string, name: string): Bucket {
+type Bucket = UsageBucket & { id: string; name: string; children: Map<string, Bucket> }
+function usageBucket(): UsageBucket {
   return {
-    id,
-    name,
     requests: 0,
     total: 0,
     missing: 0,
@@ -63,8 +61,10 @@ function bucket(id: string, name: string): Bucket {
     input: 0,
     incompleteCache: false,
     lines: new Map(),
-    children: new Map<string, Bucket>(),
   }
+}
+function bucket(id: string, name: string): Bucket {
+  return { id, name, ...usageBucket(), children: new Map() }
 }
 function child(b: Bucket, key: string, name: string) {
   if (!b.children.has(key))
@@ -112,7 +112,7 @@ function quote(r: RequestUsage) {
       lines.some((l) => l.tokens === null || l.rate === null),
   }
 }
-function add(b: Bucket, r: RequestUsage, q: ReturnType<typeof quote>) {
+function add(b: UsageBucket, r: RequestUsage, q: ReturnType<typeof quote>) {
   b.requests++
   if (r.input === null || r.output === null) b.missing++
   else b.total += r.input + r.output
@@ -143,16 +143,21 @@ function add(b: Bucket, r: RequestUsage, q: ReturnType<typeof quote>) {
     b.lines.set(key, entry)
   }
 }
-function finish(b: Bucket): Row {
+function summarize(b: UsageBucket): UsageSummary {
   return {
-    id: b.id,
-    name: b.name,
     requests: b.requests,
     total: b.total,
     missing: b.missing,
     pending: b.pending,
     usd: Number(b.picos) / 1e12,
     hit: b.incompleteCache || !b.input ? null : b.hitTokens / b.input,
+  }
+}
+function finish(b: Bucket): Row {
+  return {
+    id: b.id,
+    name: b.name,
+    ...summarize(b),
     details: [...b.lines.values()]
       .sort((a, b) => a.basis.localeCompare(b.basis))
       .map((l) => ({
@@ -210,3 +215,35 @@ export async function report(from: number, to: number) {
   }
 }
 export type Report = Awaited<ReturnType<typeof report>>
+
+export async function sessionReport(from: number, to: number) {
+  const [{ projects }, requests] = await Promise.all([
+    sessionProjects(from, to),
+    readUsage(from, to),
+  ])
+  const byThread = new Map<string, { usage: UsageBucket; models: Map<string, number> }>()
+  for (const request of requests) {
+    const { thread, model, time } = request
+    let entry = byThread.get(thread)
+    if (!entry) {
+      entry = { usage: usageBucket(), models: new Map() }
+      byThread.set(thread, entry)
+    }
+    add(entry.usage, request, quote(request))
+    if (model && time > (entry.models.get(model) ?? -Infinity)) entry.models.set(model, time)
+  }
+  return {
+    projects: projects.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((session) => {
+        const entry = byThread.get(session.id)
+        return {
+          ...session,
+          usage: entry ? summarize(entry.usage) : null,
+          models: entry ? [...entry.models].sort((a, b) => b[1] - a[1]).map(([model]) => model) : [],
+        }
+      }),
+    })),
+  }
+}
+export type SessionReport = Awaited<ReturnType<typeof sessionReport>>

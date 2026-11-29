@@ -88,8 +88,10 @@ test(
     const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100, previousEvening)
     writeFileSync(active, [
       record('session_meta', { id: a, cwd: join(dir, '阅读器') }, old),
-      record('turn_context', { turn_id: 'historic-turn', model: 'gpt-6.2-sol' }, old),
+      record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }, old),
+      record('turn_context', { turn_id: 'historic-turn', model: 'gpt-6.1-terra' }, old),
       message('user', '初次讨论封面的需求', old + 1000),
+      response(a, 'historic-turn', 'resp-historic', 15000, 15000, 1000, old + 1500),
       message('assistant', '先确认封面格式。', old + 2000),
       record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }, previousEvening),
       record('turn_context', { turn_id: 'turn-1', model: 'gpt-6.2-sol' }, previousEvening),
@@ -128,11 +130,11 @@ test(
       tokenCount(5800, 500, 200, twoWeekStart + 1000),
     ].join('')))
     writeFileSync(draft, [
-      record('session_meta', { id: d, cwd: join(dir, '草稿') }, old),
-      record('turn_context', { turn_id: 'draft-turn', model: 'gpt-6.2-sol' }),
-      message('user', '草稿只有消息记录', now - 1500),
+      record('session_meta', { id: d, cwd: join(dir, '阅读器') }, old),
+      record('turn_context', { turn_id: 'draft-turn', model: 'gpt-6.2-sol' }, now - 90000),
+      message('user', '草稿只有消息记录', now - 80000),
     ].join(''))
-    for (const [file, time] of [[active, now - 1100], [archived, old], [legacy, twoWeekStart + 1000], [draft, now - 1500]]) {
+    for (const [file, time] of [[active, now - 1100], [archived, old], [legacy, twoWeekStart + 1000], [draft, now - 80000]]) {
       const modified = new Date(time)
       utimesSync(file, modified, modified)
     }
@@ -218,7 +220,7 @@ test(
     await session.getByText('书库', { exact: true }).waitFor({ state: 'hidden' })
     await stats.click()
     await range.selectOption({ label: '过去30天' })
-    await ui.getByText('1.016M', { exact: true }).first().waitFor()
+    await ui.getByText('1.032M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 书库' }).click()
     await ui.getByRole('button', { name: '更新目录', exact: true }).click()
     await detail.getByText('API 等值', { exact: true }).locator('..')
@@ -227,17 +229,25 @@ test(
 
     await sessionTab.click()
     assert.equal(await range.locator('option:checked').textContent(), '过去30天')
-    await session.getByText('书库', { exact: true }).waitFor()
-    await session.getByRole('button', { name: /更新目录/ }).waitFor()
+    const archiveTable = session.getByRole('table', { name: '书库' })
+    await archiveTable.getByRole('row', { name: '更新目录 4.45K $0.01 gpt-6.2-sol 4/20 12:00 0.0%', exact: true }).waitFor()
+    const readerTable = session.getByRole('table', { name: '阅读器' })
+    const fullRow = readerTable.getByRole('row', { name: '修复封面加载 1.02M $0.01 + 待估算 gpt-6.2-astra、gpt-6.2-sol… 4/30 11:59 1.6%', exact: true })
+    const models = fullRow.getByRole('cell', { name: 'gpt-6.2-astra、gpt-6.2-sol…', exact: true })
+    await models.hover()
+    assert.equal(await models.getAttribute('title'), 'gpt-6.2-astra、gpt-6.2-sol、gpt-6.1-terra')
+    await page.screenshot({ path: 'test-results/session-projects-30-days.png' })
     await range.selectOption({ label: '过去24小时' })
-    await session.getByText('阅读器', { exact: true }).waitFor()
+    const recentRow = readerTable.getByRole('row', { name: '修复封面加载 1.004M $0.00 + 待估算 gpt-6.2-astra、gpt-6.2-sol 4/30 11:59 0.1%', exact: true })
+    await recentRow.waitFor()
+    assert.deepEqual(await readerTable.getByRole('button').allTextContents(), ['修复封面加载', '仅记录消息的会话'])
     await session.getByText('书库', { exact: true }).waitFor({ state: 'hidden' })
     await session.getByText('空项目', { exact: true }).waitFor({ state: 'hidden' })
     await session.getByRole('button', { name: /仅记录消息的会话/ }).click()
     await ui.getByRole('dialog').getByText('草稿只有消息记录', { exact: true }).waitFor()
     await ui.getByRole('button', { name: '关闭会话详情' }).click()
     await page.screenshot({ path: 'test-results/session-projects.png' })
-    await session.getByRole('button', { name: /修复封面加载/ }).click()
+    await recentRow.getByRole('cell', { name: '1.004M', exact: true }).click()
     const dialog = ui.getByRole('dialog', { name: '修复封面加载的时间线' })
     assert.equal(await dialog.getByRole('tab', { name: '全量' }).getAttribute('aria-selected'), 'true')
     await dialog.getByText('初次讨论封面的需求', { exact: true }).waitFor()
@@ -307,13 +317,13 @@ test(
     await range.selectOption({ label: '过去24小时' })
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
     await range.selectOption({ label: '过去14天' })
-    await ui.getByText('1.015M', { exact: true }).first().waitFor()
+    await ui.getByText('1.031M', { exact: true }).first().waitFor()
     await ui.getByRole('button', { name: '展开 旧项目' }).click()
     await ui.getByRole('row', { name: /初版需求.*6K.*待估算/ }).waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-two-weeks.png' })
     appendFileSync(active, response(a, 'turn-2', 'resp-3', 3300, 100, 30, now))
     utimesSync(active, new Date(now), new Date(now))
-    await ui.getByText('1.018M', { exact: true }).first().waitFor()
+    await ui.getByText('1.034M', { exact: true }).first().waitFor()
     await page.screenshot({ path: 'test-results/usage-jsonl-refresh.png' })
     assert.deepEqual(errors, [])
   },

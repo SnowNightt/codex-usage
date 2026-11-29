@@ -1,7 +1,6 @@
 import { useEffect, useState, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { SessionProject } from '../server/projects.ts'
-import type { Report, Row } from '../server/report.ts'
+import type { Report, Row, SessionReport } from '../server/report.ts'
 import { call } from './client.ts'
 import { SessionDialog, SessionProjects, sessionSelection, type SessionSelection } from './session.tsx'
 import { amount, CostDetails, hitRate, tokens, UsageMetrics } from './usage.tsx'
@@ -16,7 +15,7 @@ type View = typeof tabs[number]['id']
 function Dashboard() {
   const [days, setDays] = useState(7)
   const [report, setReport] = useState<Report>()
-  const [projects, setProjects] = useState<SessionProject[]>()
+  const [projects, setProjects] = useState<SessionReport['projects']>()
   const [view, setView] = useState<View>('statistics')
   const [session, chooseSession] = useState<SessionSelection>()
   const [chosen, choose] = useState<string>()
@@ -32,7 +31,7 @@ function Dashboard() {
         const res = await call(view === 'statistics' ? 'usage_report' : 'session_projects', range)
         if (mounted) {
           if (view === 'statistics') setReport(res.structuredContent as Report)
-          else setProjects((res.structuredContent as { projects: SessionProject[] }).projects)
+          else setProjects((res.structuredContent as SessionReport).projects)
           setError('')
         }
       } catch (e) {
