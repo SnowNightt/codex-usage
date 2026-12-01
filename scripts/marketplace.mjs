@@ -1,6 +1,27 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
+import { build } from 'vite'
+
 const base = resolve('build/marketplace')
+const plugin = join(base, 'plugins/codex-usage')
+
+await build({
+  configFile: false,
+  ssr: { noExternal: true },
+  build: {
+    ssr: 'server/mcp.ts',
+    target: 'node24',
+    outDir: join(plugin, 'server'),
+    license: { fileName: 'LICENSES.md' },
+    rolldownOptions: { output: { entryFileNames: 'mcp.mjs' } },
+  },
+})
+mkdirSync(join(plugin, 'runtime'), { recursive: true })
+copyFileSync(join(dirname(process.execPath), 'node.exe'), join(plugin, 'runtime/node.exe'))
+copyFileSync(join(dirname(process.execPath), 'LICENSE'), join(plugin, 'runtime/LICENSE'))
+mkdirSync(join(plugin, 'dist'), { recursive: true })
+copyFileSync('dist/index.html', join(plugin, 'dist/index.html'))
+
 function json(path, value) {
   const file = join(base, path)
   mkdirSync(dirname(file), { recursive: true })
@@ -20,7 +41,7 @@ json('.agents/plugins/marketplace.json', {
 })
 json('plugins/codex-usage/.codex-plugin/plugin.json', {
   name: 'codex-usage',
-  version: '0.1.1',
+  version: '0.1.3',
   description: 'Windows Codex 全局用量汇总',
   mcpServers: './.mcp.json',
   interface: {
@@ -31,8 +52,10 @@ json('plugins/codex-usage/.codex-plugin/plugin.json', {
 json('plugins/codex-usage/.mcp.json', {
   mcpServers: {
     usage: {
-      command: process.execPath,
-      args: [resolve('server/mcp.ts')],
+      command: 'cmd.exe',
+      args: ['/d', '/c', 'runtime\\node.exe', 'server\\mcp.mjs'],
+      cwd: '.',
+      env_vars: ['CODEX_APP_RUNTIME_CLI_PATH'],
     },
   },
 })

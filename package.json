@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc && vite build && node scripts/marketplace.mjs",
     "test": "node --test tests/global.test.mjs",
-    "plugin:install": "powershell -ExecutionPolicy Bypass -File scripts/install.ps1"
+    "plugin:install": "\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -ExecutionPolicy Bypass -File scripts/install.ps1"
   },
   "type": "module",
   "dependencies": {

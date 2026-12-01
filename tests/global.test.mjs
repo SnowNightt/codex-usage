@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -21,6 +21,7 @@ test(
     const env = {
       ...process.env,
       CODEX_HOME: home,
+      CODEX_APP_RUNTIME_CLI_PATH: 'codex.exe',
     }
     const a = '019ad438-aa00-7000-8000-000000000001'
     const b = '019ad438-aa00-7000-8000-000000000002'
@@ -155,17 +156,27 @@ test(
       "await withCodex((rpc) => rpc('project/create', { name: '空项目', roots: [], idempotencyKey: 'empty-test-project' }))",
     ].join('\n')], { env })
 
+    execFileSync('codex.exe', ['plugin', 'marketplace', 'add', resolve('build/marketplace')], { env })
+    const { installedPath } = JSON.parse(execFileSync('codex.exe', [
+      'plugin', 'add', 'codex-usage@local-usage', '--json',
+    ], { env, encoding: 'utf8' }))
+    const { mcpServers: { usage } } = JSON.parse(readFileSync(join(installedPath, '.mcp.json'), 'utf8'))
+
     async function connectClient() {
       const client = new Client({ name: 'acceptance', version: '1' })
       await client.connect(new StdioClientTransport({
-        command: process.execPath,
-        args: [resolve('server/mcp.ts')],
+        command: usage.command,
+        args: usage.args,
+        cwd: resolve(installedPath, usage.cwd),
         env,
       }))
       return client
     }
     let client = await connectClient()
-    t.after(() => client.close())
+    t.after(async () => {
+      await client.close()
+      rmSync(dir, { recursive: true })
+    })
 
     async function tool(name, args) {
       const result = await client.callTool({ name, arguments: args })
