@@ -1,12 +1,6 @@
 import { Fragment, useState } from 'react'
 import type { Report, Row } from '../server/report.ts'
-import { sessionSelection, type SessionSelection } from './session.tsx'
-import { amount, formatTokens, hitRate, money, tokens } from './usage.tsx'
-
-function modelName(name: string) {
-  return name.replace(/^gpt-([\d.]+)-([a-z])/, (_, version, initial: string) =>
-    'GPT-' + version + ' ' + initial.toUpperCase())
-}
+import { amount, formatTokens, hitRate, modelName, money, tokens } from './usage.tsx'
 
 function Receipt({ row }: { row: Row }) {
   const multipleBases = row.details.length > 0 && row.details[0].basis !== row.details.at(-1)!.basis
@@ -35,7 +29,7 @@ function Receipt({ row }: { row: Row }) {
 
 export function UsageLedger({ report, onOpenSession }: {
   report: Report
-  onOpenSession: (session: SessionSelection) => void
+  onOpenSession: (id: string) => void
 }) {
   const latest = new Map(report.sessions.map((item) => [item.rowId, item.latest]))
   const projects = report.projects.map((project) => ({
@@ -119,8 +113,8 @@ export function UsageLedger({ report, onOpenSession }: {
               {row.details.length > 0 && row.details[0].basis === row.details.at(-1)!.basis && <p>{row.details[0].basis}</p>}
             </details>
           </div>
-          {session && <button className="ledger-session-link" onClick={(event) =>
-            onOpenSession(sessionSelection(session.id, session.name, event))}>查看会话详情 <span aria-hidden="true">→</span></button>}
+          {session && <button className="ledger-session-link" onClick={() =>
+            onOpenSession(session.id)}>查看会话详情 <span aria-hidden="true">→</span></button>}
         </>}
       </section>
     </div>

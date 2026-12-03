@@ -1,6 +1,12 @@
 import type { UsageSummary } from '../server/report.ts'
 
 const tokenNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 })
+
+export function modelName(name: string) {
+  return name.replace(/^gpt-([\d.]+)-([a-z])/, (_, version, initial: string) =>
+    'GPT-' + version + ' ' + initial.toUpperCase())
+}
+
 export const money = (n: number, maximumFractionDigits = 2, minimumFractionDigits = 2) =>
   n.toLocaleString('en-US', {
     style: 'currency',
@@ -16,7 +22,7 @@ export function formatTokens(n: number | null) {
     : `${tokenNumber.format(n / 1_000)}K`
 }
 
-export function tokens(row: UsageSummary) {
+export function tokens(row: Pick<UsageSummary, 'total' | 'requests' | 'missing'>) {
   return row.missing === row.requests && row.missing
     ? '未上报'
     : formatTokens(row.total) + (row.missing ? '（部分未上报）' : '')

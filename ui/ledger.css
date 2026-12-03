@@ -42,7 +42,6 @@ main {
   border-color: var(--ledger-accent);
 }
 .dashboard-bar .range-picker { align-self: center; padding: .2em; }
-.sessions-view #panel-sessions { padding: clamp(16px, 3vw, 48px); }
 main > p { margin-inline: 3vw; }
 .ledger {
   display: grid;

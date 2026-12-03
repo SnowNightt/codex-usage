@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Report, SessionReport } from '../server/report.ts'
 import { call } from './client.ts'
-import { SessionDialog, SessionProjects, type SessionSelection } from './session.tsx'
+import { SessionWorkspace } from './session.tsx'
 import { UsageLedger } from './ledger.tsx'
 import './style.css'
 import './ledger.css'
+import './session.css'
 
 const tabs = [
   { id: 'statistics', label: 'Token 统计' },
@@ -18,7 +19,7 @@ function Dashboard() {
   const [report, setReport] = useState<Report>()
   const [projects, setProjects] = useState<SessionReport['projects']>()
   const [view, setView] = useState<View>('statistics')
-  const [session, chooseSession] = useState<SessionSelection>()
+  const [session, chooseSession] = useState<string>()
   const [error, setError] = useState('')
   useEffect(() => {
     let mounted = true,
@@ -30,7 +31,12 @@ function Dashboard() {
         const res = await call(view === 'statistics' ? 'usage_report' : 'session_projects', range)
         if (mounted) {
           if (view === 'statistics') setReport(res.structuredContent as Report)
-          else setProjects((res.structuredContent as SessionReport).projects)
+          else {
+            const { projects } = res.structuredContent as SessionReport
+            setProjects(projects)
+            chooseSession((current) => projects.some((project) => project.sessions.some(({ id }) => id === current))
+              ? current : projects[0]?.sessions[0].id)
+          }
           setError('')
         }
       } catch (e) {
@@ -96,14 +102,16 @@ function Dashboard() {
       <div role="tabpanel" id="panel-statistics" aria-labelledby="tab-statistics" hidden={view !== 'statistics'}>
         {report && <UsageLedger report={report} onOpenSession={(selected) => {
           chooseSession(selected)
+          setProjects(undefined)
           setView('sessions')
           document.getElementById('tab-sessions')!.focus()
         }} />}
       </div>
       <div role="tabpanel" id="panel-sessions" aria-labelledby="tab-sessions" hidden={view !== 'sessions'}>
-        {projects && <SessionProjects projects={projects} onSelect={chooseSession} />}
+        {view === 'sessions' && projects && (
+          <SessionWorkspace projects={projects} selected={session} onSelect={chooseSession} />
+        )}
       </div>
-      {session && <SessionDialog key={session.id} session={session} onClose={() => chooseSession(undefined)} />}
     </main>
   )
 }
