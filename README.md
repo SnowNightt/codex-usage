@@ -1,60 +1,43 @@
 # Codex 用量统计
 
-Windows Codex 的全局用量面板。可按日期查看模型用量，按项目、会话和模型展开，并核对每类 Token 的 API 等值金额。
+Codex 用量统计是一款 Windows 版 Codex 桌面插件。它读取本机的会话记录，让你看清每个项目用了多少 Token，以及一次会话的用量主要来自哪里。
 
-## 通过 PowerShell 安装（免源码，无需 Codex CLI）
+## 功能
 
-此方式尚未开放。安装脚本和 Windows 插件文件发布后，在已安装 Codex 桌面应用的电脑上打开 PowerShell，执行以下命令：
+### Token 统计
 
-```powershell
-irm https://raw.githubusercontent.com/SnowNightt/codex-mana/release/install.ps1 | iex
-```
+- **查看一段时间的总用量。** 可切换过去 24 小时、7 天、14 天或 30 天，查看总 Token 和按 API 单价估算的金额。
+- **定位用量来自哪里。** 从全局汇总进入项目或会话，查看各自的用量。支持在全局和单个会话内按模型查看，也可从费用明细直接打开对应会话。
+- **核对费用构成。** 明细列出未命中输入、缓存命中输入、输出等类别的 Token 数、单价和估算金额。展开「统计明细」还可查看请求数、缓存命中率，以及有记录时的模型输出速度（TPS）。
 
-脚本会从 GitHub Releases 下载并安装插件。安装后重新打开 Codex，从左侧打开「用量统计」。此方式采用手动更新：新版发布后，再次运行同一条命令并重新打开 Codex 即可。
+### 会话详情
 
-## 通过 Codex CLI 安装（免源码）
+- **按轮次回看执行过程。** 从项目列表选中会话，再切换轮次和步骤，查看用户消息、助手回复、工具调用、返回结果和文件修改。可展开日志里保存的命令参数、输出、文件差异和工具定义。
+- **查看每一步的用量。** 选择步骤后，右侧同步显示实际总 Token、缓存命中率，以及消息、工具定义等内容的估算 Token 数和占比。
+- **对比全量与增量。** 「全量」包含可重建的历史上下文，支持展开查看。「增量」只统计本步新增的输入和输出。
 
-此方式将在 `release` 分支发布后开放。目前可使用下方的源码安装方式。
+## 安装
 
-发布后，在装有 Windows 版 Codex 桌面应用、可运行 `codex` 命令的 PowerShell 中执行：
-
-```powershell
-codex plugin marketplace add SnowNightt/codex-mana --ref release
-codex plugin add codex-usage@local-usage
-```
-
-安装后重新打开 Codex，从左侧打开「用量统计」。Codex 启动时会在后台检查该分支的更新。要立即检查更新，可运行：
+准备好 Windows 版 Codex 桌面应用和 Node.js 24.12 或更新的 24.x 版本，确保 PowerShell 能运行 `codex` 命令。打开 PowerShell 执行以下命令。
 
 ```powershell
-codex plugin marketplace upgrade local-usage
-```
-
-## 从源码安装
-
-需要 Windows 版 Codex 桌面应用、Node.js 24.12 或更新的 24.x，以及可从 PowerShell 运行的 `codex.exe`。在本项目目录执行：
-
-```powershell
+git clone https://github.com/SnowNightt/codex-mana.git
+cd codex-mana
 npm ci
 npm run plugin:install
 ```
 
-重新打开 Codex，从左侧打开「用量统计」。面板直接读取已保存的历史会话，打开时每 8 秒刷新一次。插件从 Codex 的安装目录加载随附的 Node、服务和面板。本地市场仍注册在 `build/marketplace`，移动项目后需重新注册才能从新位置更新插件。
+安装完成后，重新打开 Codex，在左侧点击「用量统计」。
 
-从已启用旧版采集的安装升级时，可以在旧版先停止采集，或在 Codex 配置中清理指向旧接收器 `127.0.0.1:4318/v1/logs` 的导出设置。
+## 界面展示
 
-## 数据与统计
+### Token 统计
 
-- 插件只读访问 `CODEX_HOME` 下的 `sessions`、`archived_sessions` 和会话名称索引，在 `CODEX_HOME/codex-usage` 保存用量索引，供重启后复用。`CODEX_HOME` 默认为 `%USERPROFILE%\.codex`。历史用量来自本机保留的 `.jsonl` 和 `.jsonl.zst` 会话，支持旧版 `token_count` 用量事件。
-- 时间范围从查询时刻向前滚动，每天按 24 小时计算。项目归属使用 App Server 的项目 ID 和名称；未分配项目的会话按工作目录分组。缓存命中率为命中输入总数除以输入总数。
-- API 等值根据日志中记录的配置模型、档位和输入长度估算，所选范围内的历史请求也使用本地价目表。缺少计数、档位、价格或缓存写入保留期时，对应请求显示「待估算」。[本地价目表](server/prices.json) · [OpenAI 定价](https://developers.openai.com/api/docs/pricing)
+![Token 统计与费用明细](docs/screenshots/token-usage.png)
 
-## 开发与验证
+### 会话详情
 
-```powershell
-npm run build
-npm test
-```
+![会话操作记录与每步 Token 用量](docs/screenshots/session-details.png)
 
-在 Windows 上构建会生成单文件 MCP App 页面 `dist/index.html` 和插件市场 `build/marketplace/`。插件随附的 Node 采用构建机所用 Windows Node 的架构。验收使用本机 Edge 和隔离的 JSONL 会话目录。
 
-[工程文档](docs/index.md) · [需求与概念图](Codex%20用量统计插件.md)
+> 插件仍在开发完善中...
