@@ -180,6 +180,35 @@ function finish(b: Bucket): Row {
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
   }
 }
+export type SeriesPoint = { time: number; total: number; usd: number; missing: number }
+
+export function usageSeries(requests: RequestUsage[], from: number, to: number) {
+  const hour = 60 * 60 * 1000
+  const step = to - from <= 2 * 24 * hour ? hour : 24 * hour
+  const align = (time: number) => {
+    const date = new Date(time)
+    if (step === hour) date.setMinutes(0, 0, 0)
+    else date.setHours(0, 0, 0, 0)
+    return date.getTime()
+  }
+  const points = new Map<number, SeriesPoint>()
+  for (let time = align(from); time <= align(to); time += step) {
+    points.set(time, { time, total: 0, usd: 0, missing: 0 })
+  }
+  for (const request of requests) {
+    const point = points.get(align(request.time))
+    if (!point) continue
+    const priced = quote(request)
+    if (request.input === null || request.output === null) point.missing++
+    else point.total += request.input + request.output
+    for (const line of priced.lines) {
+      if (line.tokens === null || priced.pending || line.rate === null) continue
+      point.usd += Number(BigInt(line.tokens) * BigInt(Math.round(line.rate * 1000000))) / 1e12
+    }
+  }
+  return { step, points: [...points.values()] }
+}
+
 export async function report(from: number, to: number) {
   const { requests, turns } = await readUsage(from, to)
   const names = readThreadNames()
@@ -230,6 +259,7 @@ export async function report(from: number, to: number) {
     total: finish(all),
     projects: finish(projects).children,
     sessions: [...sessions.values()].sort((a, b) => b.latest - a.latest),
+    series: usageSeries(requests, from, to),
   }
 }
 export type Report = Awaited<ReturnType<typeof report>>

@@ -1,0 +1,93 @@
+.theme-picker {
+  position: relative;
+  align-self: center;
+  flex: none;
+}
+.theme-picker > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--picker-line);
+  border-radius: 8px;
+  background: var(--picker-bg);
+  color: var(--picker-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.theme-picker > button:hover {
+  border-color: var(--picker-accent);
+}
+.theme-picker .swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+.theme-picker .swatches i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 2px;
+}
+.theme-picker .menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--picker-line);
+  border-radius: 12px;
+  background: var(--picker-menu);
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.4);
+  animation: picker-in 0.16s ease-out;
+}
+.theme-picker .option {
+  display: grid;
+  gap: 4px;
+  width: 168px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--picker-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.theme-picker .option:hover {
+  background: var(--picker-hover);
+}
+.theme-picker .option[aria-checked='true'] {
+  border-color: var(--picker-accent);
+  background: var(--picker-active);
+}
+.theme-picker .option b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.theme-picker .option span {
+  font-size: 12px;
+  color: var(--picker-dim);
+}
+.theme-picker .option .swatches {
+  gap: 3px;
+}
+.theme-picker .option .swatches i {
+  width: 22px;
+  height: 14px;
+  border-radius: 3px;
+}
+@keyframes theme-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes picker-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}

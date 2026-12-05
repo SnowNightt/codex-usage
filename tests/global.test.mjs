@@ -218,6 +218,19 @@ test(
     const stats = ui.getByRole('tab', { name: 'Token 统计' })
     const sessionTab = ui.getByRole('tab', { name: '会话详情' })
     await ui.getByText('1.004M', { exact: true }).first().waitFor()
+    async function checkToolbar(hostTheme, themeName) {
+      await ui.locator('html').evaluate((root, value) => { root.dataset.theme = value }, hostTheme)
+      const tabs = await ui.getByRole('tablist', { name: '用量视图' }).boundingBox()
+      const picker = await ui.getByRole('button', { name: themeName, exact: true }).boundingBox()
+      assert.ok(picker.x >= tabs.x + tabs.width && picker.y < tabs.y + tabs.height && tabs.y < picker.y + picker.height,
+        `${themeName}主题的选择器应与页签同排，并位于页签右侧`)
+    }
+    await checkToolbar('light', '默认')
+    await ui.getByRole('button', { name: '默认', exact: true }).click()
+    await ui.getByRole('menuitemradio', { name: /墨账/ }).click()
+    await checkToolbar('dark', '墨账')
+    await ui.getByRole('button', { name: '墨账', exact: true }).click()
+    await ui.getByRole('menuitemradio', { name: /默认/ }).click()
     assert.equal(await stats.getAttribute('aria-selected'), 'true')
     const range = ui.getByRole('combobox', { name: '时间范围' })
     assert.equal(await range.locator('option:checked').textContent(), '过去7天')

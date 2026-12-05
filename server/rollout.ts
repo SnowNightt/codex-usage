@@ -80,7 +80,7 @@ type Rollout = {
   activity: number[]
 }
 
-const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
+export const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
 const files = new Map<string, Rollout>()
 
 function openRolloutIndex() {

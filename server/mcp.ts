@@ -4,10 +4,11 @@ import type { OpenAIUiToolMetadata } from '@openai/mcp-extensions'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { report, sessionReport } from './report.ts'
+import { readTheme, writeTheme } from './settings.ts'
 import { closeTimeline, openTimeline, readTimelineAction } from './timeline.ts'
 
 const server = new McpServer({ name: 'codex-usage', version: '0.1.0' })
-const uri = 'ui://codex-usage/global.html'
+const uri = 'ui://codex-usage/global-v2.html'
 const mimeType = 'text/html;profile=mcp-app'
 server.registerResource('usage-dashboard', uri, { mimeType }, async () => ({
   contents: [
@@ -63,6 +64,30 @@ server.registerTool(
     structuredContent: await sessionReport(from, to),
     content: [],
   }),
+)
+server.registerTool(
+  'get_theme',
+  {
+    title: '读取面板主题',
+    annotations: { readOnlyHint: true },
+    _meta: appOnly,
+  },
+  async () => ({
+    structuredContent: { themeId: readTheme() },
+    content: [],
+  }),
+)
+server.registerTool(
+  'set_theme',
+  {
+    title: '保存面板主题',
+    inputSchema: { themeId: z.string() },
+    _meta: appOnly,
+  },
+  async ({ themeId }) => {
+    writeTheme(themeId)
+    return { content: [] }
+  },
 )
 server.registerTool(
   'session_usage',

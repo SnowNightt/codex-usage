@@ -1,18 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Report, SessionReport } from '../server/report.ts'
 import { call } from './client.ts'
-import { SessionWorkspace } from './session.tsx'
-import { UsageLedger } from './ledger.tsx'
-import './style.css'
-import './ledger.css'
-import './session.css'
-
-const tabs = [
-  { id: 'statistics', label: 'Token 统计' },
-  { id: 'sessions', label: '会话详情' },
-] as const
-type View = typeof tabs[number]['id']
+import { SessionPanel } from './session-panel.tsx'
+import { StatisticsPanel } from './statistics-panel.tsx'
+import { resolveTheme, type ThemeId, type View } from './themes/index.ts'
+import { ThemePicker } from './themes/picker.tsx'
 
 function Dashboard() {
   const [days, setDays] = useState(7)
@@ -21,6 +14,36 @@ function Dashboard() {
   const [view, setView] = useState<View>('statistics')
   const [session, chooseSession] = useState<string>()
   const [error, setError] = useState('')
+  const [themeId, setThemeId] = useState<ThemeId>()
+  const [themeError, setThemeError] = useState('')
+  const saves = useRef(Promise.resolve())
+  const theme = resolveTheme(themeId)
+  const Bar = theme.bar
+
+  useEffect(() => {
+    document.documentElement.dataset.usageTheme = theme.id
+  }, [theme.id])
+
+  useEffect(() => {
+    call('get_theme', {}).then(
+      (res) => setThemeId(resolveTheme((res.structuredContent as { themeId: string }).themeId).id),
+      () => setThemeId('default'),
+    )
+  }, [])
+
+  function chooseTheme(id: ThemeId) {
+    setThemeId(id)
+    saves.current = saves.current
+      .then(() => call('set_theme', { themeId: id }))
+      .then(() => setThemeError(''), () => setThemeError('主题保存失败，重新打开面板后可能仍是上次的主题。'))
+  }
+
+  function changeDays(next: number) {
+    setDays(next)
+    setReport(undefined)
+    setProjects(undefined)
+  }
+
   useEffect(() => {
     let mounted = true,
       timer: ReturnType<typeof setTimeout>
@@ -50,57 +73,20 @@ function Dashboard() {
       clearTimeout(timer)
     }
   }, [days, view])
+
   return (
     <main className={view === 'statistics' ? 'statistics-view' : 'sessions-view'}>
       <header className="dashboard-bar">
-        <div className="usage-tabs" role="tablist" aria-label="用量视图" onKeyDown={(event) => {
-          let next: View
-          switch (event.key) {
-            case 'Home': next = 'statistics'; break
-            case 'End': next = 'sessions'; break
-            case 'ArrowLeft':
-            case 'ArrowRight': next = view === 'statistics' ? 'sessions' : 'statistics'; break
-            default: return
-          }
-          event.preventDefault()
-          setView(next)
-          document.getElementById(`tab-${next}`)!.focus()
-        }}>
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              id={`tab-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={view === tab.id}
-              aria-controls={`panel-${tab.id}`}
-              tabIndex={view === tab.id ? 0 : -1}
-              onClick={() => setView(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-        <select
-          className="range-picker"
-          aria-label="时间范围"
-          value={days}
-          onChange={(e) => {
-            setDays(Number(e.target.value))
-            setReport(undefined)
-            setProjects(undefined)
-          }}
-        >
-          <option value="1">过去24小时</option>
-          <option value="7">过去7天</option>
-          <option value="14">过去14天</option>
-          <option value="30">过去30天</option>
-        </select>
+        <Bar view={view} onView={setView} days={days} onDays={changeDays} />
+        <ThemePicker theme={theme} onChoose={chooseTheme} />
       </header>
       {error && <p role="alert">{error}</p>}
-      {!(view === 'statistics' ? report : projects) && !error && <p>正在读取{view === 'statistics' ? '用量' : '项目'}…</p>}
+      {themeError && <p role="alert">{themeError}</p>}
+      {!themeId && !error && <p>正在读取主题…</p>}
+      {themeId && !(view === 'statistics' ? report : projects) && !error &&
+        <p>正在读取{view === 'statistics' ? '用量' : '项目'}…</p>}
       <div role="tabpanel" id="panel-statistics" aria-labelledby="tab-statistics" hidden={view !== 'statistics'}>
-        {report && <UsageLedger report={report} onOpenSession={(selected) => {
+        {themeId && report && <StatisticsPanel theme={theme} report={report} days={days} onOpenSession={(selected) => {
           chooseSession(selected)
           setProjects(undefined)
           setView('sessions')
@@ -108,8 +94,8 @@ function Dashboard() {
         }} />}
       </div>
       <div role="tabpanel" id="panel-sessions" aria-labelledby="tab-sessions" hidden={view !== 'sessions'}>
-        {view === 'sessions' && projects && (
-          <SessionWorkspace projects={projects} selected={session} onSelect={chooseSession} />
+        {view === 'sessions' && themeId && projects && (
+          <SessionPanel theme={theme} projects={projects} selected={session} onSelect={chooseSession} />
         )}
       </div>
     </main>
