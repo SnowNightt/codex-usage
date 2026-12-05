@@ -18,7 +18,7 @@ Codex 用量统计是一款 Windows 版 Codex 桌面插件。它读取本机的�
 
 ## 安装
 
-准备好 Windows 版 Codex 桌面应用和 Node.js 24.12 或更新的 24.x 版本，确保 PowerShell 能运行 `codex` 命令。打开 PowerShell 执行以下命令。
+准备好 Windows 版 Codex 桌面应用和 Node.js 24.12 或更新的 24.x 版本。安装脚本会自动查找 Codex CLI。打开 PowerShell 执行以下命令。
 
 ```powershell
 git clone https://github.com/SnowNightt/codex-mana.git

@@ -5,6 +5,20 @@
 
 ## Requirements
 
+### Requirement: 从 Windows 终端安装插件
+
+安装脚本 SHALL 支持在终端的 `PATH` 未包含 Codex CLI 时使用已安装的 Codex 桌面应用完成安装。
+
+#### Scenario: 在普通 PowerShell 中运行安装命令
+
+- **WHEN** 用户已安装 Windows 版 Codex 桌面应用，当前终端找不到 `codex`，并运行 `pnpm run plugin:install`
+- **THEN** 脚本注册本地插件市场并安装「用量统计」，用户无需修改系统或用户的 `PATH`
+
+#### Scenario: 插件运行时再次安装
+
+- **WHEN** 用户在「用量统计」运行时再次执行安装命令
+- **THEN** 相同内容且已启用的插件无需重复安装，内容有更新时安装到新版本目录
+
 ### Requirement: Codex 桌面更新后的用量查询
 
 用量统计插件 SHALL 使用当前已安装的 Windows Codex 桌面应用提供的 App Server 查询项目和会话。

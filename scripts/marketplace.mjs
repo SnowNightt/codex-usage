@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { build } from 'vite'
 
@@ -39,7 +40,7 @@ json('.agents/plugins/marketplace.json', {
     },
   ],
 })
-json('plugins/codex-usage/.codex-plugin/plugin.json', {
+const manifest = {
   name: 'codex-usage',
   version: '0.1.3',
   description: 'Windows Codex 全局用量汇总',
@@ -48,7 +49,7 @@ json('plugins/codex-usage/.codex-plugin/plugin.json', {
     displayName: '用量统计',
     shortDescription: '按模型、项目和会话查看本地用量',
   },
-})
+}
 json('plugins/codex-usage/.mcp.json', {
   mcpServers: {
     usage: {
@@ -59,3 +60,14 @@ json('plugins/codex-usage/.mcp.json', {
     },
   },
 })
+
+const fingerprint = createHash('sha256').update(JSON.stringify(manifest))
+for (const entry of readdirSync(plugin, { recursive: true }).sort()) {
+  const file = join(plugin, entry)
+  if (entry === join('.codex-plugin', 'plugin.json')) continue
+  if (statSync(file).isFile()) {
+    fingerprint.update(entry).update('\0').update(readFileSync(file))
+  }
+}
+manifest.version += '+' + fingerprint.digest('hex').slice(0, 16)
+json('plugins/codex-usage/.codex-plugin/plugin.json', manifest)
