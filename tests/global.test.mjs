@@ -88,9 +88,16 @@ test(
     const resultAt = now - 1300
     const sol = response(a, 'turn-1', 'resp-1', 1000, 200, 100, previousEvening)
     writeFileSync(active, [
-      record('session_meta', { id: a, cwd: join(dir, '阅读器') }, old),
+      record('session_meta', { id: a, cwd: join(dir, '阅读器'), base_instructions: { text: '维护书库' } }, old),
       record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: 'default' } }, old),
       record('turn_context', { turn_id: 'historic-turn', model: 'gpt-6.1-terra' }, old),
+      record('response_item', {
+        type: 'message', role: 'developer',
+        internal_chat_message_metadata_passthrough: {
+          content_item_kinds: ['model.base_instructions', 'host_skills.instructions'],
+        },
+        content: [{ type: 'input_text', text: '维护书库' }, { type: 'input_text', text: '封面检查' }],
+      }, old),
       message('user', '初次讨论封面的需求', old + 1000),
       response(a, 'historic-turn', 'resp-historic', 15000, 15000, 1000, old + 1500),
       message('assistant', '先确认封面格式。', old + 2000),
@@ -103,6 +110,11 @@ test(
       record('event_msg', { type: 'task_complete', turn_id: 'turn-1', duration_ms: 3000, time_to_first_token_ms: 1000 }, previousEvening + 1000),
       record('event_msg', { type: 'thread_settings_applied', thread_id: a, thread_settings: { service_tier: null } }),
       record('turn_context', { turn_id: 'turn-2', model: 'gpt-6.2-astra' }),
+      record('response_item', {
+        type: 'message', role: 'user',
+        internal_chat_message_metadata_passthrough: { content_item_kinds: ['agents_md.instructions'] },
+        content: [{ type: 'input_text', text: '保留封面' }],
+      }, now - 1950),
       message('user', '验证修复结果', now - 1900),
       message('user', skill, now - 1800),
       record('response_item', { type: 'additional_tools', tools: [
@@ -280,6 +292,15 @@ test(
     await stepUsage.getByText('1M', { exact: true }).waitFor()
     const fullMode = trace.getByRole('tab', { name: '全量' })
     assert.equal(await fullMode.getAttribute('aria-selected'), 'true')
+    const categoryRow = (name) => stepUsage.getByRole('listitem').filter({ hasText: name })
+    await expect(categoryRow('系统提示词')).toContainText('3 ·')
+    await expect(categoryRow('注入内容')).toContainText('3 ·')
+    await expect(categoryRow('Skill 注入')).toContainText('21 ·')
+    await trace.getByRole('tab', { name: '增量' }).click()
+    await expect(categoryRow('系统提示词')).toHaveCount(0)
+    await expect(categoryRow('注入内容')).toContainText('3 ·')
+    await expect(categoryRow('Skill 注入')).toContainText('18 ·')
+    await fullMode.click()
 
     await operations.getByText('可用工具', { exact: true }).click()
     const markdown = operations.getByRole('tabpanel', { name: 'Markdown' })

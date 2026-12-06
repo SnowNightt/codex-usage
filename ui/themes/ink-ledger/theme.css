@@ -795,7 +795,9 @@
   font-size: 12px;
   color: var(--muted);
 }
+[data-usage-theme='ink-ledger'] .category-system { --category: #4269ba; }
 [data-usage-theme='ink-ledger'] .category-user { --category: #7860bb; }
+[data-usage-theme='ink-ledger'] .category-injection { --category: #ad5535; }
 [data-usage-theme='ink-ledger'] .category-skill { --category: #ad77bd; }
 [data-usage-theme='ink-ledger'] .category-tool { --category: #bd781a; }
 [data-usage-theme='ink-ledger'] .category-result { --category: #14897e; }

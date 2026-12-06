@@ -17,7 +17,9 @@ export const modes = [
 ] as const
 
 export const categories = {
+  system: '系统提示词',
   user: '用户消息',
+  injection: '注入内容',
   skill: 'Skill 注入',
   tool: '命令与工具调用',
   result: '工具结果',

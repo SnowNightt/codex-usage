@@ -531,7 +531,9 @@ body {
 [data-usage-theme='default'] .token-chart figcaption b { font: 700 18px/1.2 var(--figures); }
 [data-usage-theme='default'] .token-bar { display: flex; overflow: hidden; height: 10px; border-radius: 3px; margin: 12px 0 5px; }
 [data-usage-theme='default'] .token-bar span,[data-usage-theme='default'] .token-legend .swatch { background: var(--category); }
+[data-usage-theme='default'] .category-system { --category: #4269ba; }
 [data-usage-theme='default'] .category-user { --category: #7860bb; }
+[data-usage-theme='default'] .category-injection { --category: #ad5535; }
 [data-usage-theme='default'] .category-skill { --category: #ad77bd; }
 [data-usage-theme='default'] .category-tool { --category: #bd781a; }
 [data-usage-theme='default'] .category-result { --category: #14897e; }

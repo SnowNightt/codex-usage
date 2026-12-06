@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readSessionLines, usageReader, type RequestUsage } from './rollout.ts'
 
-export type ContentKind = 'user' | 'skill' | 'tool' | 'result' | 'assistant' | 'toolDefinition' | 'context'
+export type ContentKind = 'system' | 'user' | 'injection' | 'skill' | 'tool' | 'result' | 'assistant' | 'toolDefinition' | 'context'
 type ToolParameter = {
   type?: string | string[]
   description?: string
@@ -112,7 +112,31 @@ function messageText(part: Content) {
   return text(part)
 }
 
-function messageEvents(item: Message, time: number): ActionEvent[] {
+function inputCategory(role: string, source: string | undefined, detail: string): Pick<Action, 'kind' | 'title'> {
+  if (source === 'model.base_instructions' || role === 'system') return { kind: 'system', title: '基础指令' }
+  if (source === 'tools.deferred_namespaces') return { kind: 'toolDefinition', title: '延迟加载的工具' }
+  if (source === 'skills.instructions' || source === 'host_skills.instructions') return { kind: 'skill', title: '技能目录' }
+
+  const unmarked = !source || source === 'unknown'
+  if (unmarked || source === 'skills.selected_skill_instructions') {
+    const name = detail.match(/^\s*<skill>\s*<name>([^<]+)<\/name>/)?.[1]
+    if (name || source === 'skills.selected_skill_instructions') {
+      return { kind: 'skill', title: name ?? detail.match(/^name:\s*(.+)$/m)?.[1] ?? 'Skill' }
+    }
+  }
+  if (unmarked) {
+    if (/^\s*<skills_instructions>/.test(detail)) return { kind: 'skill', title: '技能目录' }
+    if (/^\s*(?:# AGENTS\.md\b|<environment_context>|<permissions instructions>|<app-context>|<collaboration_mode>|<multi_agent_(?:mode|role)>|<recommended_plugins>|<codex_apps_client_time_context>)/.test(detail)) {
+      return { kind: 'injection', title: '' }
+    }
+  } else if (/^(?:agents_md|environments|permissions|multi_agent|collaboration_mode|plugins|additional_content)\./.test(source) || source === 'generic.developer_instructions') {
+    return { kind: 'injection', title: '' }
+  }
+  const user = role === 'user' && (unmarked || source.startsWith('user.'))
+  return { kind: user ? 'user' : 'context', title: '' }
+}
+
+function messageEvents(item: Message, time: number, baseText?: string): ActionEvent[] {
   const kinds = item.internal_chat_message_metadata_passthrough?.content_item_kinds
   return item.content.flatMap<ActionEvent>((part, index) => {
     const detail = messageText(part)
@@ -120,25 +144,18 @@ function messageEvents(item: Message, time: number): ActionEvent[] {
     if (item.role === 'assistant') {
       return [{ type: 'output', action: { kind: 'assistant', title: '', detail, time } }]
     }
-    const skill = detail.match(/^\s*<skill>\s*<name>([^<]+)<\/name>/)
-    const source = kinds?.[index]
-    if (skill || source === 'skills.selected_skill_instructions') {
-      const title = skill?.[1] ?? detail.match(/^name:\s*(.+)$/m)?.[1] ?? 'Skill'
-      return [{ type: 'input', action: { kind: 'skill', title, detail, time } }]
+    let source = kinds?.[index]
+    if (item.role === 'developer' && (!source || source === 'unknown') && detail === baseText) {
+      source = 'model.base_instructions'
     }
-    if (source === 'tools.deferred_namespaces') {
-      return [{ type: 'input', action: { kind: 'toolDefinition', title: '延迟加载的工具', detail, time } }]
-    }
-    const contextual = !source && /^\s*(?:<environment_context>|# AGENTS\.md\b)/.test(detail)
-    const user = item.role === 'user' && !contextual && (!source || source === 'unknown' || source.startsWith('user.'))
-    return [{ type: 'input', action: { kind: user ? 'user' : 'context', title: '', detail, time } }]
+    return [{ type: 'input', action: { ...inputCategory(item.role, source, detail), detail, time } }]
   })
 }
 
-function responseEvents(item: ResponseItem, time: number): ActionEvent[] {
+function responseEvents(item: ResponseItem, time: number, baseText?: string): ActionEvent[] {
   switch (item.type) {
     case 'message':
-      return messageEvents(item, time)
+      return messageEvents(item, time, baseText)
     case 'function_call':
     case 'custom_tool_call':
     case 'local_shell_call': {
@@ -249,7 +266,7 @@ async function readEvents(thread: string) {
       case 'session_meta': {
         const detail = record.payload.base_instructions?.text
         if (detail && !baseInstructions) {
-          baseInstructions = { type: 'input', action: { kind: 'context', title: '基础指令', detail, time } }
+          baseInstructions = { type: 'input', action: { kind: 'system', title: '基础指令', detail, time } }
         }
         break
       }
@@ -262,8 +279,14 @@ async function readEvents(thread: string) {
         if (item.type === 'reasoning') events.push({ type: 'reasoning' })
         const metadata = item.type === 'message' ? item.internal_chat_message_metadata_passthrough : undefined
         if (metadata?.content_item_kinds?.includes('model.base_instructions')) instructionsInHistory = true
-        const messageTurn = metadata?.turn_id
-        for (const event of responseEvents(item, time)) append(event, messageTurn || current)
+        const turn = metadata?.turn_id || current
+        if (item.type === 'message' && item.role === 'user') {
+          rawMessages.add(JSON.stringify([turn, 'user', item.content.map(messageText).join('\n')]))
+        }
+        for (const event of responseEvents(item, time, baseInstructions?.action.detail)) {
+          if (event.action.kind === 'system' && event.action.detail === baseInstructions?.action.detail) instructionsInHistory = true
+          append(event, turn)
+        }
         break
       }
       case 'event_msg': {
@@ -294,7 +317,7 @@ async function readEvents(thread: string) {
       case 'compacted': {
         const { replacement_history, message } = record.payload
         events.push({ type: 'compacted', summarized: !replacement_history, replacement: replacement_history
-          ? replacement_history.flatMap((item) => responseEvents(item, time).map((event) => event.action))
+          ? replacement_history.flatMap((item) => responseEvents(item, time, baseInstructions?.action.detail).map((event) => event.action))
           : [{ kind: 'context', title: '上下文摘要', detail: message, time }],
         })
         break
