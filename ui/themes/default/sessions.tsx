@@ -1,72 +1,78 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { SessionTimeline, TimelineStep } from '../../../server/timeline.ts'
 import { ActionRow } from '../../action-row.tsx'
-import {
-  clock, compactTokens, dateTime, estimateParts, exactTokens, modes, nextMode, percent,
-} from '../../timeline-format.ts'
-import { amount, hitRate, modelName, tokens as usageTokens } from '../../usage.tsx'
+import { clock, compactTokens, dateTime, estimateParts, exactTokens, modes, nextMode, percent } from '../../timeline-format.ts'
+import { amount, hitRate, modelName, tokens } from '../../usage.tsx'
 import type { Mode, SessionsProps } from '../index.ts'
 
+const estimateModes = modes.toReversed()
+
 function ProjectIndex({ projects, selected, onSelect }: Pick<SessionsProps, 'projects' | 'selected' | 'onSelect'>) {
+  const summaries = projects.map((project) => project.sessions.reduce((total, { usage }) => {
+    return {
+      total: total.total + (usage?.total ?? 0),
+      requests: total.requests + (usage?.requests ?? 0),
+      missing: total.missing + (usage?.missing ?? 0),
+    }
+  }, { total: 0, requests: 0, missing: 0 }))
+  const total = summaries.reduce((sum, item) => ({
+    total: sum.total + item.total,
+    requests: sum.requests + item.requests,
+    missing: sum.missing + item.missing,
+  }), { total: 0, requests: 0, missing: 0 })
+
   return (
-    <nav className="ledger-index session-index" aria-label="项目与会话">
+    <nav className="ledger-index" aria-label="项目与会话">
       <h2>项目与会话</h2>
+      <div className="period-totals">
+        <span>全局汇总</span><b>{total.requests ? tokens(total) : '未上报'}</b>
+      </div>
       <div className="project-list">
-        {projects.map((project) => {
-          const summary = project.sessions.reduce((total, { usage }) => {
-            if (usage) {
-              total.total += usage.total
-              total.requests += usage.requests
-              total.missing += usage.missing
-            }
-            return total
-          }, { total: 0, requests: 0, missing: 0 })
-          const projectTokens = summary.requests ? usageTokens(summary) : '未上报'
-          return (
-            <details key={project.id} className="ledger-project"
-              open={project.sessions.some(({ id }) => id === selected)}>
-              <summary className="index-entry">
-                <span>{project.name}</span>
-                <span title={projectTokens}>{projectTokens}</span>
-              </summary>
-              <ul className="session-branches">
-                {project.sessions.map(({ id, name, usage }) => {
-                  const count = usage ? usageTokens(usage) : '未上报'
-                  return (
-                    <li key={id}>
-                      <button className="index-entry" aria-current={selected === id} onClick={() => onSelect(id)} title={name}>
-                        <span>{name}</span><span title={count}>{count}</span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </details>
-          )
-        })}
+        {projects.map((project, index) => (
+          <details key={project.id} open={project.sessions.some(({ id }) => id === selected)}>
+            <summary className="index-entry" title={project.name}>
+              <span>{project.name}</span>
+              <span className="index-count">{summaries[index].requests ? tokens(summaries[index]) : '未上报'}</span>
+            </summary>
+            <ul className="session-branches">
+              {project.sessions.map(({ id, name, usage }) => (
+                <li key={id}>
+                  <button className="index-entry" aria-current={selected === id} onClick={() => onSelect(id)} title={name}>
+                    <span>{name}</span><span className="index-count">{usage ? tokens(usage) : '未上报'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
       </div>
     </nav>
+  )
+}
+
+function TokenBar({ parts, miniature = false }: { parts: ReturnType<typeof estimateParts>['parts']; miniature?: boolean }) {
+  if (!parts.length) return null
+  return (
+    <span className={miniature ? 'token-bar token-mini' : 'token-bar'} aria-hidden="true">
+      {parts.map(({ kind, count }) => <span key={kind} className={'category-' + kind} style={{ flexGrow: count }} />)}
+    </span>
   )
 }
 
 function TokenChart({ estimate }: { estimate: TimelineStep[Mode] }) {
   const { parts, total } = estimateParts(estimate)
   if (!total) return null
+  parts.sort((a, b) => b.count - a.count)
   return (
-    <figure className="token-chart">
-      <figcaption>估算构成 <b title={exactTokens.format(total)}>{compactTokens.format(total)} Token</b></figcaption>
-      <div className="token-bar" aria-hidden="true">
-        {parts.map(({ kind, count, label }) => (
-          <span key={kind} className={'category-' + kind}
-            style={{ flexGrow: count }} title={label + ' ' + compactTokens.format(count) + ' · ' + percent.format(count / total)} />
-        ))}
-      </div>
+    <figure className="token-chart" aria-label={'估算构成 · ' + exactTokens.format(total) + ' Token'}>
+      <TokenBar parts={parts} />
       <ul className="token-legend">
         {parts.map(({ kind, count, label }) => (
           <li key={kind}>
-            <span className={'swatch category-' + kind} />
+            <span className={'swatch category-' + kind} aria-hidden="true" />
             <span>{label}</span>
-            <span className="legend-value">{compactTokens.format(count)} · {percent.format(count / total)}</span>
+            <b title={exactTokens.format(count)}>{compactTokens.format(count)}</b>
+            <span>{percent.format(count / total)}</span>
           </li>
         ))}
       </ul>
@@ -91,81 +97,88 @@ function ActionGroup({ label, children }: { label: string; children: () => React
 function StepTokens({ step, mode, onMode }: { step: TimelineStep; mode: Mode; onMode: (mode: Mode) => void }) {
   return (
     <section className="step-tokens" aria-labelledby="step-tokens-title">
-      <div className="step-tokens-heading">
-        <h2 id="step-tokens-title">本步 Token</h2>
-        <div className="usage-tabs estimate-tabs" role="tablist" aria-label="Token 估算口径" onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-          const next = nextMode(event.key, mode)
-          if (!next) return
-          event.preventDefault()
-          onMode(next)
-          document.getElementById('mode-' + next)!.focus()
-        }}>
-          {modes.map(({ id, label }) => (
-            <button key={id} id={'mode-' + id} type="button" role="tab" aria-controls="step-estimate"
-              aria-selected={mode === id} tabIndex={mode === id ? 0 : -1} onClick={() => onMode(id)}>{label}</button>
-          ))}
-        </div>
+      <h2 id="step-tokens-title">本步 Token</h2>
+      <div className="estimate-tabs" role="tablist" aria-label="Token 估算口径" onKeyDown={(event) => {
+        const next = event.key === 'Home' ? 'full' : event.key === 'End' ? 'incremental' : nextMode(event.key, mode)
+        if (!next) return
+        event.preventDefault()
+        onMode(next)
+        document.getElementById('mode-' + next)!.focus()
+      }}>
+        {estimateModes.map(({ id, label }) => (
+          <button key={id} id={'mode-' + id} type="button" role="tab" aria-controls="step-estimate"
+            aria-selected={mode === id} tabIndex={mode === id ? 0 : -1} onClick={() => onMode(id)}>
+            {label}
+          </button>
+        ))}
       </div>
-      <div className="step-token-content">
-        {step.model && <p className="step-model">{modelName(step.model)}</p>}
-        <dl className="step-usage session-figures">
-          <div><dt>实际总 Token</dt><dd className={step.total === null ? 'word-value' : undefined}
-            title={step.total === null ? undefined : exactTokens.format(step.total)}>
-            {step.total === null ? '未记录' : compactTokens.format(step.total)}
-          </dd></div>
-          <div><dt>缓存命中率</dt><dd className={step.hit === null ? 'word-value' : undefined}>
-            {step.hit === null ? '未记录' : percent.format(step.hit)}
-          </dd></div>
-        </dl>
-        <div id="step-estimate" role="tabpanel" aria-labelledby={'mode-' + mode}>
-          <TokenChart estimate={step[mode]} />
-        </div>
+      <dl className="step-usage">
+        <div><dt>实际总 Token</dt><dd className={step.total === null ? 'word-value' : undefined}
+          title={step.total === null ? undefined : exactTokens.format(step.total)}>
+          {step.total === null ? '未记录' : compactTokens.format(step.total)}
+        </dd></div>
+        <div><dt>缓存命中率</dt><dd className={'accent' + (step.hit === null ? ' word-value' : '')}>
+          {step.hit === null ? '未记录' : percent.format(step.hit)}
+        </dd></div>
+      </dl>
+      <div id="step-estimate" role="tabpanel" aria-labelledby={'mode-' + mode}>
+        <TokenChart estimate={step[mode]} />
       </div>
+      {(step.model || step.time > 0) && <p className="step-meta">
+        <span>{step.model && modelName(step.model)}</span>
+        {step.time > 0 && <time dateTime={new Date(step.time).toISOString()}>{clock.format(step.time)}</time>}
+      </p>}
     </section>
   )
 }
 
-function Timeline({ data, round, step, mode, onRound, onStep, onMode }: {
+function Timeline({ data, round, step, mode, onRound, onStep }: {
   data: SessionTimeline
   round: number
   step: number
   mode: Mode
   onRound: (round: number) => void
   onStep: (step: number) => void
-  onMode: (mode: Mode) => void
 }) {
   const turn = data.turns[round]
   if (!turn) return <p className="empty">暂无可读取的会话记录</p>
-  const selected = turn.steps[step]
-
   return (
     <>
       <nav className="session-rounds" aria-label="轮次">
-        {data.turns.map((_, index) => (
-          <button key={index} aria-pressed={round === index} onClick={() => {
-            if (round !== index) onRound(index)
-          }}>第 {index + 1} 轮</button>
-        ))}
+        {data.turns.map(({ steps }, index) => {
+          const totals = steps.flatMap(({ total }) => total === null ? [] : [total])
+          const count = totals.reduce((sum, value) => sum + value, 0)
+          return (
+            <button key={index} aria-pressed={round === index} onClick={() => {
+              if (round !== index) onRound(index)
+            }}>
+              第 {index + 1} 轮
+              {totals.length > 0 && <span title={totals.length < steps.length ? '部分步骤未上报 Token' : undefined}>
+                {compactTokens.format(count)}
+              </span>}
+            </button>
+          )
+        })}
       </nav>
-      <div className="session-trace">
-        <section className="session-operations" aria-labelledby="session-operations-title">
-          <div className="operations-heading">
-            <h2 id="session-operations-title">操作记录</h2>
-            {turn.time > 0 && <time dateTime={new Date(turn.time).toISOString()}>{dateTime.format(turn.time)}</time>}
-          </div>
-          <div className="operations-list" key={round}>
-            {turn.steps.map((item, index) => (
+      <section className="session-operations" aria-label="操作记录" key={round}>
+        <div className="operations-list">
+          {turn.steps.map((item, index) => {
+            const selected = step === index
+            const { parts } = estimateParts(item[mode])
+            parts.sort((a, b) => b.count - a.count)
+            return (
               <section key={index} className="timeline-step">
                 <h3>
-                  <button className="step-select" aria-expanded={selected === item} aria-controls={'step-actions-' + index}
+                  <button className="step-select" aria-expanded={selected} aria-controls={'step-actions-' + index}
                     onClick={() => onStep(index)}>
-                    <span className="system-icon" aria-hidden="true">{selected === item ? '\uE70D' : '\uE76C'}</span>
-                    <span>第 {index + 1} 步</span>
+                    <b>第 {index + 1} 步</b>
+                    <span className="step-count">{item.total === null ? '—' : compactTokens.format(item.total)}</span>
+                    <TokenBar parts={parts} miniature />
                     {item.time > 0 && <time dateTime={new Date(item.time).toISOString()}>{clock.format(item.time)}</time>}
                   </button>
                 </h3>
-                <div className="step-actions" id={'step-actions-' + index} hidden={selected !== item}>
-                  {selected === item && <>
+                <div className="step-actions" id={'step-actions-' + index} hidden={!selected}>
+                  {selected && <>
                     {mode === 'full' && item.history[1] > item.history[0] && (
                       <ActionGroup label="历史上下文">
                         {() => <ActionRows ids={data.history.slice(...item.history)} data={data} />}
@@ -180,63 +193,50 @@ function Timeline({ data, round, step, mode, onRound, onStep, onMode }: {
                   </>}
                 </div>
               </section>
-            ))}
-            {turn.actions.length > 0 && <div className="turn-actions">
-              <ActionRows ids={turn.actions} data={data} />
-            </div>}
-          </div>
-        </section>
-        {selected && <StepTokens key={round + ':' + step} step={selected} mode={mode} onMode={onMode} />}
-      </div>
+            )
+          })}
+          {turn.actions.length > 0 && <div className="turn-actions">
+            <ActionRows ids={turn.actions} data={data} />
+          </div>}
+        </div>
+      </section>
     </>
   )
 }
 
-function SessionDetail({ session, project, timeline, error, round, step, mode, onRound, onStep, onMode }: {
-  session: NonNullable<SessionsProps['session']>
-  project: string
-} & Omit<SessionsProps, 'projects' | 'selected' | 'onSelect' | 'project' | 'session'>) {
-  const { usage, models } = session
-  return (
-    <section className="session-detail" aria-label={session.name + '的时间线'}>
-      <header className="session-heading">
-        <div className="session-title">
-          <span>{project}</span>
-          <h1>{session.name}</h1>
-        </div>
-        <dl className="session-totals session-figures">
-          <div><dt>总 Token</dt><dd className={!usage || usage.missing ? 'word-value' : undefined}>
-            {usage ? usageTokens(usage) : '未上报'}
-          </dd></div>
-          <div><dt>API 等值</dt><dd className={!usage || usage.pending ? 'word-value' : undefined}>
-            {usage ? amount(usage, 3) : '未上报'}
-          </dd></div>
-        </dl>
-        <p className="session-meta">
-          <time dateTime={new Date(session.latest).toISOString()}>{dateTime.format(session.latest)}</time>
-          {models.length > 0 && <span title={models.map(modelName).join('、')}>
-            {models.slice(0, 2).map(modelName).join('、')}{models.length > 2 && '…'}
-          </span>}
-          <span>缓存命中率 {usage ? hitRate(usage) : '未上报'}</span>
-        </p>
-      </header>
-      {error ? <p role="alert">{error}</p> : timeline
-        ? <Timeline data={timeline} round={round} step={step} mode={mode}
-            onRound={onRound} onStep={onStep} onMode={onMode} />
-        : <p>正在读取会话…</p>}
-    </section>
-  )
-}
-
-export function DefaultSessions(props: SessionsProps) {
-  const { projects, selected, onSelect, project, session, timeline, error, round, step, mode, onRound, onStep, onMode } = props
+export function DefaultSessions({ projects, selected, onSelect, project, session, timeline, error,
+  round, step, mode, onRound, onStep, onMode }: SessionsProps) {
+  const activeStep = timeline?.turns[round]?.steps[step]
   return (
     <div className="ledger session-workspace">
       <ProjectIndex projects={projects} selected={selected} onSelect={onSelect} />
-      {project && session
-        ? <SessionDetail key={session.id} session={session} project={project.name} timeline={timeline} error={error}
-            round={round} step={step} mode={mode} onRound={onRound} onStep={onStep} onMode={onMode} />
-        : <p className="empty">所选时段暂无会话</p>}
+      {project && session ? (
+        <section key={session.id} className="session-detail" aria-label={session.name + '的时间线'}>
+          <div className="session-main">
+            <header className="session-heading">
+              <p className="breadcrumb">{project.name} · 会话 · 最近活动{' '}
+                <time dateTime={new Date(session.latest).toISOString()}>{dateTime.format(session.latest)}</time>
+              </p>
+              <div className="session-title">
+                <h1>{session.name}</h1>
+                <details className="session-summary">
+                  <summary>会话用量</summary>
+                  <dl>
+                    <div><dt>总 Token</dt><dd>{session.usage ? tokens(session.usage) : '未上报'}</dd></div>
+                    <div><dt>API 等值</dt><dd>{session.usage ? amount(session.usage, 3) : '未上报'}</dd></div>
+                    <div><dt>缓存命中率</dt><dd>{session.usage ? hitRate(session.usage) : '未上报'}</dd></div>
+                    {session.models.length > 0 && <div><dt>模型</dt><dd>{session.models.map(modelName).join('、')}</dd></div>}
+                  </dl>
+                </details>
+              </div>
+            </header>
+            {error ? <p role="alert">{error}</p> : timeline
+              ? <Timeline data={timeline} round={round} step={step} mode={mode} onRound={onRound} onStep={onStep} />
+              : <p className="empty">正在读取会话…</p>}
+          </div>
+          {activeStep && <StepTokens key={round + ':' + step} step={activeStep} mode={mode} onMode={onMode} />}
+        </section>
+      ) : <p className="empty">所选时段暂无会话</p>}
     </div>
   )
 }

@@ -79,8 +79,8 @@ export const themes: Theme[] = [
   {
     id: 'default',
     name: '默认',
-    description: '当前插件布局',
-    swatches: ['#414ba3', '#ffffff'],
+    description: '刻线 · 冷白底与蓝色细线',
+    swatches: ['#2f5bff', '#fbfbfc'],
     bar: DefaultBar,
     statistics: DefaultStatistics,
     sessions: DefaultSessions,

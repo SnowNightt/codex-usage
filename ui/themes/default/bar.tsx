@@ -30,14 +30,12 @@ export function DefaultBar({ view, onView, days, onDays }: BarProps) {
           </button>
         ))}
       </div>
-      <select
-        className="range-picker"
-        aria-label="时间范围"
-        value={days}
-        onChange={(e) => onDays(Number(e.target.value))}
-      >
-        {ranges.map((range) => <option key={range.days} value={range.days}>{range.label}</option>)}
-      </select>
+      <div className="range-picker" role="group" aria-label="时间范围">
+        {ranges.map((range) => (
+          <button key={range.days} type="button" aria-pressed={days === range.days}
+            onClick={() => { if (days !== range.days) onDays(range.days) }}>{range.short}</button>
+        ))}
+      </div>
     </>
   )
 }

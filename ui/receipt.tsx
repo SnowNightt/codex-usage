@@ -14,7 +14,7 @@ export function Receipt({ row, rateLabel }: { row: Row; rateLabel: string }) {
               {multipleBases && row.details[i - 1]?.basis !== line.basis &&
                 <tr><th colSpan={4} className="basis">{line.basis}</th></tr>}
               <tr>
-                <td>{line.category}</td><td>{formatTokens(line.tokens)}</td>
+                <td data-category={line.category}>{line.category}</td><td>{formatTokens(line.tokens)}</td>
                 <td>{line.rate === null ? '—' : money(line.rate, 6)}</td>
                 <td>{line.usd === null ? '待估算' : money(line.usd, 3, 3)}</td>
               </tr>
