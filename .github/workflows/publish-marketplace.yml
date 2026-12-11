@@ -1,0 +1,49 @@
+name: Publish Codex marketplace
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-marketplace
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.15.0'
+          architecture: x64
+          cache: npm
+      - run: npm ci --replace-registry-host=always
+      - run: npm run build
+
+      - name: Publish the marketplace directory
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -c core.autocrlf=false add --force -- build/marketplace
+          tree=$(git write-tree --prefix=build/marketplace/)
+
+          parent=()
+          if [[ -n "$(git ls-remote origin refs/heads/marketplace)" ]]; then
+            git fetch --depth=1 origin refs/heads/marketplace
+            if [[ "$tree" == "$(git rev-parse 'FETCH_HEAD^{tree}')" ]]; then
+              echo "Marketplace is up to date."
+              exit 0
+            fi
+            parent=(-p FETCH_HEAD)
+          fi
+
+          commit=$(git commit-tree "$tree" "${parent[@]}" -m "Publish codex-usage from $(git rev-parse HEAD)")
+          git push origin "$commit:refs/heads/marketplace"

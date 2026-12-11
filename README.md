@@ -18,11 +18,35 @@ Codex 用量统计是一款 Windows 版 Codex 桌面插件。它读取本机的�
 
 ## 安装
 
-准备好 Windows 版 Codex 桌面应用和 Node.js 24.12 或更新的 24.x 版本。安装脚本会自动查找 Codex CLI。打开 PowerShell 执行以下命令。
+### 从 GitHub 安装（推荐）
+
+适用于 Windows x64。安装 Codex 桌面应用和 Git，确认 PowerShell 中能运行 `codex` 和 `git`。发布包已包含 Node.js，无需自行编译。
+
+如果之前用 `npm run plugin:install` 安装过，请先运行 `codex plugin marketplace remove local-usage` 移除同名本地市场。首次安装可跳过这一步。
 
 ```powershell
-git clone https://github.com/SnowNightt/codex-mana.git
-cd codex-mana
+codex plugin marketplace add SnowNightt/codex-usage@marketplace
+codex plugin add codex-usage@local-usage
+```
+
+重新打开 Codex，在左侧点击「用量统计」。
+
+### 更新插件
+
+GitHub Actions 会在 `main` 更新后自动构建插件，将有变化的产物发布到 [marketplace 分支](https://github.com/SnowNightt/codex-usage/tree/marketplace)。运行以下命令获取最新版本，然后重新打开 Codex。
+
+```powershell
+codex plugin marketplace upgrade local-usage
+codex plugin add codex-usage@local-usage
+```
+
+### 从源码安装
+
+如需在本地构建，请准备 Windows 版 Codex 桌面应用、Git 和 Node.js 24.12 或更新的 24.x 版本。安装脚本会自动查找 Codex CLI。
+
+```powershell
+git clone https://github.com/SnowNightt/codex-usage.git
+cd codex-usage
 npm ci
 npm run plugin:install
 ```
