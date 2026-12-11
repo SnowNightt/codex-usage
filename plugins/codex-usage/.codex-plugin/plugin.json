@@ -1,0 +1,10 @@
+{
+  "name": "codex-usage",
+  "version": "0.1.3+89f70ad70542a5b3",
+  "description": "Windows Codex 全局用量汇总",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "用量统计",
+    "shortDescription": "按模型、项目和会话查看本地用量"
+  }
+}

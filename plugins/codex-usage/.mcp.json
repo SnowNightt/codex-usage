@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "usage": {
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "runtime\\node.exe",
+        "server\\mcp.mjs"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "CODEX_APP_RUNTIME_CLI_PATH"
+      ]
+    }
+  }
+}
