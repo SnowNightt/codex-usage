@@ -1,6 +1,6 @@
 {
   "name": "codex-usage",
-  "version": "0.1.3+89f70ad70542a5b3",
+  "version": "0.1.3+f2f44ac3c270e332",
   "description": "Windows Codex 全局用量汇总",
   "mcpServers": "./.mcp.json",
   "interface": {
