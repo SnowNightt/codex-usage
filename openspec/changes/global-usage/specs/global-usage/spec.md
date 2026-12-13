@@ -27,6 +27,11 @@
 - **WHEN** 用户查看计价依据齐全的历史请求
 - **THEN** 面板按请求适用的模型与档位显示美元金额，包括早于本地价目表录入日期的请求
 
+#### Scenario: 查看 GPT-6.3 Astra 的费用
+- **WHEN** 用户查看计价依据齐全的 `gpt-6.3-astra` 请求
+- **THEN** 面板按 [OpenAI 价格表](https://developers.openai.com/api/docs/pricing) 中 Standard、Fast 或 Batch 的对应单价估算费用
+- **AND** 输入超过 272,000 Token 时，整笔请求按长上下文单价估算
+
 #### Scenario: 查看美元金额
 - **WHEN** 用户查看总览、分组汇总或费用明细中的美元金额
 - **THEN** 面板将金额四舍五入并固定显示两位小数，汇总使用舍入前的金额
